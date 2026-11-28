@@ -1,0 +1,8 @@
+target/
+Cargo.lock
+*.eopkg
+*.deb
+unsloth-manager-qt
+unsloth-manager-qt-*
+.vscode/
+.idea/

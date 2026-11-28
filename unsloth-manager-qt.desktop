@@ -1,0 +1,9 @@
+[Desktop Entry]
+Name=Unsloth Studio Manager
+Comment=Qt6 GUI for managing Unsloth Studio models, VRAM, and fine-tuning jobs
+Exec=unsloth-manager-qt %F
+Icon=fr.julien68.UnslothStudioManager
+Terminal=false
+Type=Application
+Categories=Development;Utility;
+StartupNotify=true
