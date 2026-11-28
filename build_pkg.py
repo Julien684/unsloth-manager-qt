@@ -19,9 +19,9 @@ import zipfile
 ROOT = os.path.dirname(os.path.abspath(__file__))
 NAME = "unsloth-manager-qt"
 APPID = "fr.julien68.UnslothStudioManager"
-VERSION = "0.1.3"
+VERSION = "0.1.4"
 DEB_REV = "1"
-EOPKG_RELEASE = 4            # > previous published (3) so `eopkg up` upgrades
+EOPKG_RELEASE = 5            # > previous published (4) so `eopkg up` upgrades
 ARCH_DEB = "amd64"
 ARCH_EOPKG = "x86_64"
 MAINTAINER = "Julien <julien@depoa.julien68.fr>"

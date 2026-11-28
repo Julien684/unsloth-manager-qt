@@ -6,23 +6,23 @@ Same architecture as [ollama-manager-qt](https://depoa.julien68.fr/Linuxon/ollam
 
 ## Features
 
-- **Gestion** — server config, model list, loaded models
-- **Moniteur** — GPU/CPU/RAM hardware info, load progress
+- **Gestion** — server config, model list, loaded models, load/unload buttons
+- **Moniteur** — GPU/CPU/RAM hardware info, active-model GPU vs CPU split (with CPU-overflow warning), load progress
 - **Fine-tuning** — job management + OpenAI-compatible chat
 
 ## Install
 
-Prebuilt packages are attached to the [`v0.1.3` release](https://depoa.julien68.fr/Linuxon/unsloth-manager-qt/releases/tag/v0.1.3).
+Prebuilt packages are attached to the [`v0.1.4` release](https://depoa.julien68.fr/Linuxon/unsloth-manager-qt/releases/tag/v0.1.4).
 
 ```bash
 # Solus
-curl -L https://depoa.julien68.fr/Linuxon/unsloth-manager-qt/releases/download/v0.1.3/unsloth-manager-qt-0.1.3-4-x86_64.eopkg -o unsloth-manager-qt.eopkg && sudo eopkg install ./unsloth-manager-qt.eopkg
+curl -L https://depoa.julien68.fr/Linuxon/unsloth-manager-qt/releases/download/v0.1.4/unsloth-manager-qt-0.1.4-5-x86_64.eopkg -o unsloth-manager-qt.eopkg && sudo eopkg install ./unsloth-manager-qt.eopkg
 
 # Debian / Ubuntu
-curl -L https://depoa.julien68.fr/Linuxon/unsloth-manager-qt/releases/download/v0.1.3/unsloth-manager-qt_0.1.3-1_amd64.deb -o unsloth-manager-qt.deb && sudo dpkg -i unsloth-manager-qt.deb
+curl -L https://depoa.julien68.fr/Linuxon/unsloth-manager-qt/releases/download/v0.1.4/unsloth-manager-qt_0.1.4-1_amd64.deb -o unsloth-manager-qt.deb && sudo dpkg -i unsloth-manager-qt.deb
 
 # Standalone binary
-curl -L https://depoa.julien68.fr/Linuxon/unsloth-manager-qt/releases/download/v0.1.3/unsloth-manager-qt -o unsloth-manager-qt && chmod +x unsloth-manager-qt
+curl -L https://depoa.julien68.fr/Linuxon/unsloth-manager-qt/releases/download/v0.1.4/unsloth-manager-qt -o unsloth-manager-qt && chmod +x unsloth-manager-qt
 ```
 
 ## Config
