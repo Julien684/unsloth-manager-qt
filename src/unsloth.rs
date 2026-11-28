@@ -133,13 +133,14 @@ fn get_auth_header() -> Option<String> {
 }
 
 /// Percent-encode a string for use in a query parameter (RFC 3986).
-fn percent_encode(s: &str) -> String {
+pub fn percent_encode(s: &str) -> String {
     s.chars()
         .map(|c| {
-            if c.is_alphanumeric() || c == '-' || c == '_' || c == '.' || c == '~' {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.' || c == '~' {
                 c.to_string()
             } else {
-                let bytes = c.to_string().into_bytes();
+                let mut buf = [0u8; 4];
+                let bytes = c.encode_utf8(&mut buf).as_bytes();
                 bytes.iter().map(|b| format!("%{:02X}", b)).collect::<String>()
             }
         })
@@ -159,11 +160,12 @@ fn map_io_err(e: std::io::Error) -> UnslothError {
 }
 
 /// Send a GET request and deserialize JSON.
-fn get_json<T: for<'de> Deserialize<'de>>(agent: &ureq::Agent, path: &str) -> Result<T, UnslothError> {
+fn get_json<T: for<'de> Deserialize<'de>>(base: &str, path: &str) -> Result<T, UnslothError> {
+    let agent = make_client(base);
     let url = if path.starts_with("http") {
         path.to_string()
     } else {
-        format!("{path}", path = path.trim_start_matches('/'))
+        format!("{}/{}", base.trim_end_matches('/'), path.trim_start_matches('/'))
     };
     let mut req = agent.get(&url);
     if let Some(ref key) = get_auth_header() {
@@ -176,11 +178,12 @@ fn get_json<T: for<'de> Deserialize<'de>>(agent: &ureq::Agent, path: &str) -> Re
 }
 
 /// Send a POST request with JSON body, return raw response string.
-fn post_raw(agent: &ureq::Agent, path: &str, body: &serde_json::Value) -> Result<String, UnslothError> {
+fn post_raw(base: &str, path: &str, body: &serde_json::Value) -> Result<String, UnslothError> {
+    let agent = make_client(base);
     let url = if path.starts_with("http") {
         path.to_string()
     } else {
-        format!("{path}", path = path.trim_start_matches('/'))
+        format!("{}/{}", base.trim_end_matches('/'), path.trim_start_matches('/'))
     };
     match agent.post(&url).send_json(ureq::json!(body)) {
         Ok(r) => r.into_string().map_err(map_io_err),
@@ -195,7 +198,8 @@ fn post_raw(agent: &ureq::Agent, path: &str, body: &serde_json::Value) -> Result
 /// Get the server version / health.
 pub fn get_version(base: &str) -> Result<String, UnslothError> {
     let agent = make_client(base);
-    let mut req = agent.get("api/version");
+    let url = format!("{}/api/version", base.trim_end_matches('/'));
+    let mut req = agent.get(&url);
     if let Some(ref key) = get_auth_header() {
         req = req.set("Authorization", &format!("Bearer {key}"));
     }
@@ -211,32 +215,32 @@ pub fn get_version(base: &str) -> Result<String, UnslothError> {
 
 /// List all models (loaded + unloaded).
 pub fn list_models(base: &str) -> Result<Vec<ModelInfo>, UnslothError> {
-    get_json(&make_client(base), "api/inference/models")
+    get_json(base, "api/inference/models")
 }
 
 /// Get currently loaded models.
 pub fn get_loaded_models(base: &str) -> Result<Vec<LoadedModel>, UnslothError> {
-    get_json(&make_client(base), "api/inference/loaded-models")
+    get_json(base, "api/inference/loaded-models")
 }
 
 /// Load a model (minimal request: just model_path).
 pub fn load_model(base: &str, model_path: &str) -> Result<String, UnslothError> {
     let agent = make_client(base);
     let body = serde_json::json!({ "model_path": model_path });
-    post_raw(&agent, "api/inference/load", &body)
+    post_raw(base, "api/inference/load", &body)
 }
 
 /// Unload a model.
 pub fn unload_model(base: &str, model_path: &str) -> Result<String, UnslothError> {
     let agent = make_client(base);
     let body = serde_json::json!({ "model_path": model_path });
-    post_raw(&agent, "api/inference/unload", &body)
+    post_raw(base, "api/inference/unload", &body)
 }
 
 /// Get load progress for a model.
 pub fn get_load_progress(base: &str, model_path: &str) -> Result<LoadProgress, UnslothError> {
     let agent = make_client(base);
-    let url = format!("api/inference/load-progress?model_path={}", percent_encode(model_path));
+    let url = format!("{}/api/inference/load-progress?model_path={}", base.trim_end_matches('/'), percent_encode(model_path));
     agent.get(&url).call()
         .map_err(map_ureq_err)?
         .into_json::<LoadProgress>()
@@ -245,7 +249,7 @@ pub fn get_load_progress(base: &str, model_path: &str) -> Result<LoadProgress, U
 
 /// Get hardware info.
 pub fn get_hardware(base: &str) -> Result<HardwareInfo, UnslothError> {
-    get_json(&make_client(base), "api/system/hardware")
+    get_json(base, "api/system/hardware")
 }
 
 /// Send a chat completion (OpenAI-compatible).
@@ -269,25 +273,26 @@ pub fn chat_completion(
 /// Start a fine-tuning run.
 pub fn start_training(base: &str, params: &serde_json::Value) -> Result<String, UnslothError> {
     let agent = make_client(base);
-    post_raw(&agent, "api/train/start", params)
+    post_raw(base, "api/train/start", params)
 }
 
 /// List training runs.
 pub fn list_training_runs(base: &str) -> Result<Vec<TrainRun>, UnslothError> {
-    get_json(&make_client(base), "api/train/runs")
+    get_json(base, "api/train/runs")
 }
 
 /// Stop a training run.
 pub fn stop_training(base: &str, run_id: &str) -> Result<String, UnslothError> {
     let agent = make_client(base);
     let body = serde_json::json!({ "run_id": run_id });
-    post_raw(&agent, "api/train/stop", &body)
+    post_raw(base, "api/train/stop", &body)
 }
 
 /// Get training status.
 pub fn get_training_status(base: &str, run_id: &str) -> Result<serde_json::Value, UnslothError> {
     let agent = make_client(base);
-    agent.get(&format!("api/train/status?run_id={}", percent_encode(run_id))).call()
+    let url = format!("{}/api/train/status?run_id={}", base.trim_end_matches('/'), percent_encode(run_id));
+    agent.get(&url).call()
         .map_err(map_ureq_err)?
         .into_json::<serde_json::Value>()
         .map_err(map_io_err)
@@ -295,19 +300,19 @@ pub fn get_training_status(base: &str, run_id: &str) -> Result<serde_json::Value
 
 /// List local models.
 pub fn list_local_models(base: &str) -> Result<Vec<ModelInfo>, UnslothError> {
-    get_json(&make_client(base), "api/hub/local")
+    get_json(base, "api/hub/local")
 }
 
 /// Download a model from Hub.
 pub fn download_model(base: &str, repo_id: &str) -> Result<String, UnslothError> {
     let agent = make_client(base);
     let body = serde_json::json!({ "repo_id": repo_id });
-    post_raw(&agent, "api/hub/download", &body)
+    post_raw(base, "api/hub/download", &body)
 }
 
 /// Get active downloads.
 pub fn get_active_downloads(base: &str) -> Result<Vec<DownloadTask>, UnslothError> {
-    get_json(&make_client(base), "api/hub/downloads")
+    get_json(base, "api/hub/downloads")
 }
 
 fn map_ureq_err(e: ureq::Error) -> UnslothError {

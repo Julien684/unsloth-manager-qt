@@ -1,0 +1,7 @@
+libc6
+libgcc-s1
+libstdc++6
+libqt6core6t64
+libqt6gui6t64
+libqt6widgets6t64
+libqt6network6t64

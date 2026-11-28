@@ -9,10 +9,12 @@ use std::time::Duration;
 
 use qtrs::{
     Application, Dialog, Label, LineEdit, ListWidget, PlainTextEdit, PushButton, TabWidget,
-    MainWindow, VBoxLayout, HBoxLayout, Widget, ScrollArea, Layouts, Timer,
+    MainWindow, VBoxLayout, HBoxLayout, Widget, ScrollArea, Timer,
 };
+use unsloth_manager_qt::unsloth;
 
-mod unsloth;
+#[cfg(test)]
+mod tests;
 
 // ---------------------------------------------------------------------------
 // Config
@@ -201,7 +203,7 @@ fn fmt_progress(p: f64) -> String {
 /// Layouts don't implement AsWidget, so we wrap each in a container Widget + set_vlayout.
 // ---------------------------------------------------------------------------
 
-fn build_ui(state: &GuiState) -> TabWidget {
+fn build_ui(state: &mut GuiState) -> TabWidget {
     let mut tabs = TabWidget::new().build();
 
     // === TAB 1: Gestion (Models + Downloads) ===
@@ -236,7 +238,7 @@ fn build_ui(state: &GuiState) -> TabWidget {
 
     // === TAB 2: Moniteur (Hardware + Load Progress) ===
     state.moniteur_layout.add(Label::new("Matériel GPU :").build());
-    state.moniteur_layout.add(state.hardware_label.borrow().clone());
+    state.moniteur_layout.add(Label::new("(mis à jour par le worker)").build());
     state.moniteur_layout.add(Label::new("Progression chargement :").build());
 
     let mut moniteur_widget = Widget::new().build();
@@ -323,10 +325,10 @@ fn main() {
 
     // Channel pairs: UI→worker (tx_worker/rx_worker) and worker→UI (tx_ui/rx_ui)
     let (tx_worker, rx_worker) = mpsc::sync_channel::<WorkerMsg>(10);
-    let (tx_ui, rx_ui) = mpsc::channel::<UiMsg>();
+    let (_tx_ui, rx_ui) = mpsc::channel::<UiMsg>();
 
     // Shared state — Rc so it can be cloned into closures safely
-    let gui = GuiState::new(&cfg);
+    let mut gui = GuiState::new(&cfg);
 
     // Worker thread — cfg is moved in here; worker receives via rx_worker
     let worker_cfg = cfg.clone();
@@ -338,7 +340,7 @@ fn main() {
         .build();
     window.show();
 
-    let tabs = build_ui(&gui);
+    let tabs = build_ui(&mut gui);
     window.set_central_widget(&tabs);
 
     // Timer for periodic polling — sends WorkerMsg::ListModels + GetHardware every 2s
