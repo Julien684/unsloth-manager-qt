@@ -5,7 +5,6 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::mpsc;
-use std::time::Duration;
 
 use qtrs::{
     Application, Dialog, Label, LineEdit, ListWidget, PlainTextEdit, PushButton, TabWidget,
@@ -140,13 +139,41 @@ impl GuiState {
             finetune_layout: VBoxLayout::new(),
         }
     }
+
+    /// Handles clonables vers les widgets mis à jour par la pompe UI.
+    /// Les layouts restent dans `GuiState` ; seuls les `Rc<RefCell<..>>`
+    /// peuvent franchir la frontière `'static` du timer Qt.
+    fn handles(&self) -> UiHandles {
+        UiHandles {
+            server: Rc::clone(&self.server),
+            api_key: Rc::clone(&self.api_key),
+            models_list: Rc::clone(&self.models_list),
+            loaded_list: Rc::clone(&self.loaded_list),
+            hardware_label: Rc::clone(&self.hardware_label),
+            train_list: Rc::clone(&self.train_list),
+            chat_output: Rc::clone(&self.chat_output),
+        }
+    }
+}
+
+/// Sous-ensemble clonable de `GuiState` (widgets + config) utilisable dans
+/// les callbacks Qt (`Timer::on_timeout` exige `Fn() + 'static`).
+#[derive(Clone)]
+struct UiHandles {
+    server: Rc<RefCell<String>>,
+    api_key: Rc<RefCell<String>>,
+    models_list: Rc<RefCell<ListWidget>>,
+    loaded_list: Rc<RefCell<ListWidget>>,
+    hardware_label: Rc<RefCell<Label>>,
+    train_list: Rc<RefCell<ListWidget>>,
+    chat_output: Rc<RefCell<PlainTextEdit>>,
 }
 
 // ---------------------------------------------------------------------------
 // Worker thread
 // ---------------------------------------------------------------------------
 
-fn worker_loop(cfg: AppConfig, rx: mpsc::Receiver<WorkerMsg>) {
+fn worker_loop(cfg: AppConfig, rx: mpsc::Receiver<WorkerMsg>, tx: mpsc::Sender<UiMsg>) {
     loop {
         let msg = match rx.recv() {
             Ok(m) => m,
@@ -176,7 +203,9 @@ fn worker_loop(cfg: AppConfig, rx: mpsc::Receiver<WorkerMsg>) {
         };
 
         match result {
-            Ok(msg) => println!("Worker: {msg:?}"),
+            Ok(msg) => {
+                let _ = tx.send(msg);
+            }
             Err(e) => eprintln!("Worker error: {e}"),
         }
     }
@@ -238,7 +267,12 @@ fn build_ui(state: &mut GuiState) -> TabWidget {
 
     // === TAB 2: Moniteur (Hardware + Load Progress) ===
     state.moniteur_layout.add(Label::new("Matériel GPU :").build());
-    state.moniteur_layout.add(Label::new("(mis à jour par le worker)").build());
+    // Label vivant (mis à jour par la pompe UI) : on le garde dans GuiState et
+    // on l'insère via un ScrollArea, comme les listes, pour que Qt le possède
+    // tout en conservant notre handle Rc<RefCell<Label>>.
+    let hw_sa = ScrollArea::new().set_widget_resizable(true).build();
+    hw_sa.set_widget(&*state.hardware_label.borrow());
+    state.moniteur_layout.add(hw_sa);
     state.moniteur_layout.add(Label::new("Progression chargement :").build());
 
     let mut moniteur_widget = Widget::new().build();
@@ -325,14 +359,16 @@ fn main() {
 
     // Channel pairs: UI→worker (tx_worker/rx_worker) and worker→UI (tx_ui/rx_ui)
     let (tx_worker, rx_worker) = mpsc::sync_channel::<WorkerMsg>(10);
-    let (_tx_ui, rx_ui) = mpsc::channel::<UiMsg>();
+    let (tx_ui, rx_ui) = mpsc::channel::<UiMsg>();
 
     // Shared state — Rc so it can be cloned into closures safely
     let mut gui = GuiState::new(&cfg);
 
-    // Worker thread — cfg is moved in here; worker receives via rx_worker
+    // Worker thread — cfg is moved in here; worker receives via rx_worker and
+    // reports back through tx_ui, pumped into the widgets by the UI timer below.
     let worker_cfg = cfg.clone();
-    std::thread::spawn(move || worker_loop(worker_cfg, rx_worker));
+    let tx_ui_worker = tx_ui.clone();
+    std::thread::spawn(move || worker_loop(worker_cfg, rx_worker, tx_ui_worker));
 
     let window = MainWindow::new()
         .window_title("Unsloth Studio Manager")
@@ -345,36 +381,35 @@ fn main() {
 
     // Timer for periodic polling — sends WorkerMsg::ListModels + GetHardware every 2s
     let tx_poll = tx_worker.clone();
-    let _timer = Timer::new(2000).on_timeout({
-        move || {
-            let _ = tx_poll.send(WorkerMsg::GetVersion);
-            let _ = tx_poll.send(WorkerMsg::ListModels);
-            let _ = tx_poll.send(WorkerMsg::GetHardware);
-            let _ = tx_poll.send(WorkerMsg::ListDownloads);
-            let _ = tx_poll.send(WorkerMsg::ListTrainRuns);
+    let _timer = Timer::new(2000).on_timeout(move || {
+        let _ = tx_poll.try_send(WorkerMsg::GetVersion);
+        let _ = tx_poll.try_send(WorkerMsg::ListModels);
+        let _ = tx_poll.try_send(WorkerMsg::GetHardware);
+        let _ = tx_poll.try_send(WorkerMsg::ListDownloads);
+        let _ = tx_poll.try_send(WorkerMsg::ListTrainRuns);
+    }).build();
+
+    // Pump worker→UI messages into the widgets. Declared in `main` (not in a
+    // block) so it lives until `app.exec()` returns; the receiver is pumped
+    // from inside the Qt event loop, never in a blocking loop before it.
+    let handles = gui.handles();
+    let _pump = Timer::new(100).on_timeout(move || {
+        while let Ok(msg) = rx_ui.try_recv() {
+            handle_ui_msg(&handles, msg);
         }
     }).build();
 
-    // Process UI messages from worker
-    loop {
-        match rx_ui.try_recv() {
-            Ok(msg) => handle_ui_msg(&gui, msg),
-            Err(mpsc::TryRecvError::Empty) => {}
-            Err(mpsc::TryRecvError::Disconnected) => break,
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    }
-
+    // Enter the Qt event loop — required, the window only renders inside it.
     app.exec();
 }
 
-fn handle_ui_msg(gui: &GuiState, msg: UiMsg) {
+fn handle_ui_msg(h: &UiHandles, msg: UiMsg) {
     match msg {
         UiMsg::ServerVersion(v) => {
             println!("Unsloth Studio v{}", v);
         }
         UiMsg::ModelsRefreshed(models) => {
-            let list = gui.models_list.borrow_mut();
+            let list = h.models_list.borrow_mut();
             list.clear();
             for m in &models {
                 let status = if m.is_loaded.unwrap_or(false) || m.status.as_deref() == Some("loaded") {
@@ -389,7 +424,7 @@ fn handle_ui_msg(gui: &GuiState, msg: UiMsg) {
             }
         }
         UiMsg::LoadedModelsRefreshed(models) => {
-            let list = gui.loaded_list.borrow_mut();
+            let list = h.loaded_list.borrow_mut();
             list.clear();
             for m in &models {
                 list.add_item(&format!(
@@ -409,7 +444,7 @@ fn handle_ui_msg(gui: &GuiState, msg: UiMsg) {
                 hw.ram_used_mib.unwrap_or(0.0) / 1024.0,
                 hw.ram_total_mib.unwrap_or(0.0) / 1024.0,
             );
-            gui.hardware_label.borrow_mut().set_text(&text);
+            h.hardware_label.borrow_mut().set_text(&text);
         }
         UiMsg::LoadProgress { progress, .. } => {
             println!("Chargement : {} ({})", fmt_progress(progress.progress), progress.state);
@@ -429,7 +464,7 @@ fn handle_ui_msg(gui: &GuiState, msg: UiMsg) {
             }
         }
         UiMsg::TrainRunsRefreshed(runs) => {
-            let list = gui.train_list.borrow_mut();
+            let list = h.train_list.borrow_mut();
             list.clear();
             for r in &runs {
                 list.add_item(&format!(
@@ -457,8 +492,8 @@ fn handle_ui_msg(gui: &GuiState, msg: UiMsg) {
         UiMsg::ConfigUpdated(cfg) => {
             let server = cfg.server.clone();
             let key = cfg.api_key.clone();
-            *gui.server.borrow_mut() = server;
-            *gui.api_key.borrow_mut() = key;
+            *h.server.borrow_mut() = server;
+            *h.api_key.borrow_mut() = key;
             save_config(&cfg);
             unsloth::set_api_key(if cfg.api_key.is_empty() { None } else { Some(cfg.api_key) });
         }
