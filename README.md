@@ -32,4 +32,4 @@ cargo build --release
 
 ## License
 
-MIT — same as ollama-manager-qt.
+GPLv3 — see `LICENSE` for the full text.
