@@ -159,6 +159,42 @@ pub struct DownloadTask {
     pub message: Option<String>,
 }
 
+/// Active-model memory placement (GET /api/inference/status).
+/// `gpu_weights_mib` / `host_weights_mib` give the GPU-vs-CPU weight split;
+/// `offloaded_layers` vs `offload_total_layers`/`n_layers` says how much of the
+/// model sits on the GPU; `overflow_layers` flags MoE experts left in RAM.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct InferenceStatus {
+    #[serde(default)]
+    pub loaded: Vec<String>,
+    #[serde(default)]
+    pub loading: Vec<String>,
+    #[serde(default)]
+    pub model_identifier: Option<String>,
+    #[serde(default)]
+    pub active_model: Option<String>,
+    #[serde(default)]
+    pub gpu_weights_mib: Option<f64>,
+    #[serde(default)]
+    pub host_weights_mib: Option<f64>,
+    #[serde(default)]
+    pub offloaded_layers: Option<i64>,
+    #[serde(default)]
+    pub offload_total_layers: Option<i64>,
+    #[serde(default)]
+    pub n_layers: Option<i64>,
+    #[serde(default)]
+    pub overflow_layers: Option<i64>,
+    #[serde(default)]
+    pub resident_mib: Option<f64>,
+    #[serde(default)]
+    pub resident_on_gpu: Option<bool>,
+    #[serde(default)]
+    pub memory_warning: Option<String>,
+    #[serde(default)]
+    pub cpu_fallback_reason: Option<String>,
+}
+
 // ---------------------------------------------------------------------------
 // Internal response wrappers
 // ---------------------------------------------------------------------------
@@ -493,6 +529,11 @@ pub fn download_model(base: &str, repo_id: &str) -> Result<String, UnslothError>
 pub fn get_active_downloads(base: &str) -> Result<Vec<DownloadTask>, UnslothError> {
     let r = get_json::<DownloadsResp>(base, "api/hub/active-downloads")?;
     Ok(r.downloads)
+}
+
+/// Active-model placement/memory (GET /api/inference/status).
+pub fn get_inference_status(base: &str) -> Result<InferenceStatus, UnslothError> {
+    get_json(base, "api/inference/status")
 }
 
 // ---------------------------------------------------------------------------

@@ -98,6 +98,7 @@ enum UiMsg {
     TrainStatus { run_id: String, status: serde_json::Value },
     ChatResponse(String),
     ChatError(String),
+    InferenceStatus(unsloth::InferenceStatus),
     ConfigUpdated(AppConfig),
 }
 
@@ -106,6 +107,7 @@ enum UiMsg {
 enum WorkerMsg {
     GetVersion,
     ListModels,
+    GetInferenceStatus,
     LoadModel { model_path: String },
     UnloadModel { model_path: String },
     GetHardware,
@@ -129,6 +131,8 @@ struct GuiState {
     loaded_list: Rc<RefCell<ListWidget>>,
     hardware_label: Rc<RefCell<Label>>,
     status_label: Rc<RefCell<Label>>,
+    model_status_label: Rc<RefCell<Label>>,
+    model_ids: Rc<RefCell<Vec<String>>>,
     train_list: Rc<RefCell<ListWidget>>,
     chat_output: Rc<RefCell<PlainTextEdit>>,
     // Layouts kept alive (rule 13)
@@ -149,6 +153,8 @@ impl GuiState {
             loaded_list: Rc::new(RefCell::new(ListWidget::new().build())),
             hardware_label: Rc::new(RefCell::new(Label::new("Chargement...").build())),
             status_label: Rc::new(RefCell::new(Label::new("Prêt.").build())),
+            model_status_label: Rc::new(RefCell::new(Label::new("Aucun modèle chargé.").build())),
+            model_ids: Rc::new(RefCell::new(Vec::new())),
             train_list: Rc::new(RefCell::new(ListWidget::new().build())),
             chat_output: Rc::new(RefCell::new(PlainTextEdit::new().build())),
             gestion_layout: VBoxLayout::new(),
@@ -169,6 +175,8 @@ impl GuiState {
             loaded_list: Rc::clone(&self.loaded_list),
             hardware_label: Rc::clone(&self.hardware_label),
             status_label: Rc::clone(&self.status_label),
+            model_status_label: Rc::clone(&self.model_status_label),
+            model_ids: Rc::clone(&self.model_ids),
             train_list: Rc::clone(&self.train_list),
             chat_output: Rc::clone(&self.chat_output),
         }
@@ -185,6 +193,8 @@ struct UiHandles {
     loaded_list: Rc<RefCell<ListWidget>>,
     hardware_label: Rc<RefCell<Label>>,
     status_label: Rc<RefCell<Label>>,
+    model_status_label: Rc<RefCell<Label>>,
+    model_ids: Rc<RefCell<Vec<String>>>,
     train_list: Rc<RefCell<ListWidget>>,
     chat_output: Rc<RefCell<PlainTextEdit>>,
 }
@@ -210,6 +220,7 @@ fn worker_loop(shared: SharedConfig, rx: mpsc::Receiver<WorkerMsg>, tx: mpsc::Se
         let result = match msg {
             WorkerMsg::GetVersion => unsloth::get_version(&server).map(UiMsg::ServerVersion),
             WorkerMsg::ListModels => unsloth::list_models(&server).map(UiMsg::ModelsRefreshed),
+            WorkerMsg::GetInferenceStatus => unsloth::get_inference_status(&server).map(UiMsg::InferenceStatus),
             WorkerMsg::LoadModel { model_path } => unsloth::load_model(&server, &model_path)
                 .map(|_| UiMsg::LoadProgress { model_path, progress: unsloth::LoadProgress { state: "loaded".into(), progress: 1.0, message: None } }),
             WorkerMsg::UnloadModel { model_path } => unsloth::unload_model(&server, &model_path)
@@ -252,6 +263,77 @@ fn fmt_bytes(mib: f64) -> String {
 #[allow(dead_code)]
 fn fmt_progress(p: f64) -> String {
     unsloth::fmt_progress(p)
+}
+
+/// Résume l'occupation du modèle actif : part GPU vs CPU (poids) et débordement.
+fn format_inference_status(st: &unsloth::InferenceStatus) -> String {
+    let loading = !st.loading.is_empty();
+    let loaded = !st.loaded.is_empty();
+    if !loaded && !loading {
+        return "Aucun modèle chargé.\nUtilise « Charger le modèle sélectionné » (onglet Gestion).".to_string();
+    }
+
+    let name = st
+        .model_identifier
+        .as_deref()
+        .or(st.active_model.as_deref())
+        .unwrap_or("(inconnu)");
+
+    let gpu = st.gpu_weights_mib.unwrap_or(0.0);
+    let host = st.host_weights_mib.unwrap_or(0.0);
+    let total = gpu + host;
+    let (gp, cp) = if total > 0.0 {
+        (gpu / total * 100.0, host / total * 100.0)
+    } else {
+        (0.0, 0.0)
+    };
+
+    let total_layers = st.offload_total_layers.or(st.n_layers);
+    let spill = if st.overflow_layers.unwrap_or(0) > 0 {
+        format!(
+            "⚠ déborde sur CPU — {} couches MoE en RAM",
+            st.overflow_layers.unwrap()
+        )
+    } else if let (Some(o), Some(t)) = (st.offloaded_layers, total_layers) {
+        if o < t {
+            format!("⚠ déborde sur CPU — {o}/{t} couches sur GPU")
+        } else {
+            "✓ 100% sur GPU".to_string()
+        }
+    } else if st.resident_on_gpu == Some(false) {
+        "⚠ en mémoire système (CPU)".to_string()
+    } else {
+        String::new()
+    };
+
+    let mut s = String::new();
+    if loading {
+        s.push_str("⏳ Chargement en cours…\n");
+    }
+    s.push_str(&format!("Modèle actif : {name}\n"));
+    s.push_str(&format!(
+        "GPU : {:.1} GiB ({:.0}%)   •   CPU : {:.1} GiB ({:.0}%)\n",
+        gpu / 1024.0,
+        gp,
+        host / 1024.0,
+        cp
+    ));
+    if let (Some(o), Some(t)) = (st.offloaded_layers, total_layers) {
+        s.push_str(&format!("Couches sur GPU : {o}/{t}    "));
+    }
+    if !spill.is_empty() {
+        s.push_str(&spill);
+    }
+    if let Some(r) = st.resident_mib {
+        s.push_str(&format!("\nMémoire résidente : {:.1} GiB", r / 1024.0));
+    }
+    if let Some(w) = &st.memory_warning {
+        s.push_str(&format!("\n⚠ {w}"));
+    }
+    if let Some(c) = &st.cpu_fallback_reason {
+        s.push_str(&format!("\nRepli CPU : {c}"));
+    }
+    s.trim_end().to_string()
 }
 
 // ---------------------------------------------------------------------------
@@ -353,6 +435,59 @@ fn build_ui(state: &mut GuiState, tx: mpsc::SyncSender<WorkerMsg>, shared: Share
     let models_sa = ScrollArea::new().set_widget_resizable(true).build();
     models_sa.set_widget(&*state.models_list.borrow());
     state.gestion_layout.add(models_sa);
+
+    // Charger / Décharger le modèle sélectionné dans la liste ci-dessus.
+    let act_row = Widget::new().build();
+    let mut act_l = HBoxLayout::with_parent(&act_row);
+    let load_btn = PushButton::new("Charger le modèle sélectionné").on_clicked({
+        let tx2 = tx.clone();
+        let list = Rc::clone(&state.models_list);
+        let ids = Rc::clone(&state.model_ids);
+        let status = Rc::clone(&state.status_label);
+        move || {
+            let row = list.borrow().current_row();
+            if row < 0 {
+                status.borrow_mut().set_text("Sélectionne d'abord un modèle dans la liste.");
+                return;
+            }
+            let id = ids.borrow().get(row as usize).cloned();
+            match id {
+                Some(id) => {
+                    status.borrow_mut().set_text(&format!("Chargement de {id}…"));
+                    let _ = tx2.try_send(WorkerMsg::LoadModel { model_path: id });
+                    let _ = tx2.try_send(WorkerMsg::GetInferenceStatus);
+                }
+                None => status.borrow_mut().set_text("Modèle introuvable à cette ligne."),
+            }
+        }
+    }).build();
+    act_l.add(load_btn);
+    let unload_btn = PushButton::new("Décharger le modèle sélectionné").on_clicked({
+        let tx2 = tx.clone();
+        let list = Rc::clone(&state.models_list);
+        let ids = Rc::clone(&state.model_ids);
+        let status = Rc::clone(&state.status_label);
+        move || {
+            let row = list.borrow().current_row();
+            if row < 0 {
+                status.borrow_mut().set_text("Sélectionne d'abord un modèle dans la liste.");
+                return;
+            }
+            let id = ids.borrow().get(row as usize).cloned();
+            match id {
+                Some(id) => {
+                    status.borrow_mut().set_text(&format!("Déchargement de {id}…"));
+                    let _ = tx2.try_send(WorkerMsg::UnloadModel { model_path: id });
+                    let _ = tx2.try_send(WorkerMsg::GetInferenceStatus);
+                }
+                None => status.borrow_mut().set_text("Modèle introuvable à cette ligne."),
+            }
+        }
+    }).build();
+    act_l.add(unload_btn);
+    state.gestion_layout.add(act_row);
+    state.row_layouts.push(act_l);
+
     state.gestion_layout.add(Label::new("Modèles chargés :").build());
     let loaded_sa = ScrollArea::new().set_widget_resizable(true).build();
     loaded_sa.set_widget(&*state.loaded_list.borrow());
@@ -375,6 +510,14 @@ fn build_ui(state: &mut GuiState, tx: mpsc::SyncSender<WorkerMsg>, shared: Share
     let hw_sa = ScrollArea::new().set_widget_resizable(true).build();
     hw_sa.set_widget(&*state.hardware_label.borrow());
     state.moniteur_layout.add(hw_sa);
+
+    // Occupation GPU/CPU du modèle actif (comme Ollama : débordement CPU).
+    state.moniteur_layout
+        .add(Label::new("Modèle actif — occupation GPU / CPU :").build());
+    let ms_sa = ScrollArea::new().set_widget_resizable(true).build();
+    ms_sa.set_widget(&*state.model_status_label.borrow());
+    state.moniteur_layout.add(ms_sa);
+
     state.moniteur_layout.add(Label::new("Progression chargement :").build());
 
     let mut moniteur_widget = Widget::new().build();
@@ -472,6 +615,7 @@ fn main() {
     let _timer = Timer::new(2000).on_timeout(move || {
         let _ = tx_poll.try_send(WorkerMsg::GetVersion);
         let _ = tx_poll.try_send(WorkerMsg::ListModels);
+        let _ = tx_poll.try_send(WorkerMsg::GetInferenceStatus);
         let _ = tx_poll.try_send(WorkerMsg::GetHardware);
         let _ = tx_poll.try_send(WorkerMsg::ListDownloads);
         let _ = tx_poll.try_send(WorkerMsg::ListTrainRuns);
@@ -507,6 +651,8 @@ fn handle_ui_msg(h: &UiHandles, msg: UiMsg) {
                     list.add_item(&format!("{} {}", m.display(), status));
                 }
             }
+            // Garde les identifiants dans l'ordre de la liste (pour Charger/Décharger).
+            *h.model_ids.borrow_mut() = models.iter().map(|m| m.id.clone()).collect();
             // Alimente aussi la liste « Modèles chargés ».
             let loaded = h.loaded_list.borrow_mut();
             loaded.clear();
@@ -536,6 +682,11 @@ fn handle_ui_msg(h: &UiHandles, msg: UiMsg) {
                 hw.ram_total_mib.unwrap_or(0.0) / 1024.0,
             );
             h.hardware_label.borrow_mut().set_text(&text);
+        }
+        UiMsg::InferenceStatus(st) => {
+            h.model_status_label
+                .borrow_mut()
+                .set_text(&format_inference_status(&st));
         }
         UiMsg::LoadProgress { progress, .. } => {
             println!("Chargement : {} ({})", fmt_progress(progress.progress), progress.state);
