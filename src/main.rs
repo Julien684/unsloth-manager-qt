@@ -4,11 +4,11 @@
 
 use std::cell::RefCell;
 use std::rc::Rc;
-use std::sync::mpsc;
+use std::sync::{mpsc, Arc, Mutex};
 
 use qtrs::{
     Application, Dialog, Label, LineEdit, ListWidget, PlainTextEdit, PushButton, TabWidget,
-    MainWindow, VBoxLayout, HBoxLayout, Widget, ScrollArea, Timer,
+    MainWindow, VBoxLayout, HBoxLayout, Widget, ScrollArea, Timer, AsWidget,
 };
 use unsloth_manager_qt::unsloth;
 
@@ -33,6 +33,18 @@ fn config_path() -> String {
 struct AppConfig {
     server: String,
     api_key: String,
+}
+
+/// Config partagée entre l'UI (qui la modifie) et le thread worker (qui la lit
+/// à chaque requête) — permet de changer d'adresse sans redémarrer l'app.
+type SharedConfig = Arc<Mutex<AppConfig>>;
+
+/// Lit le texte d'un `QLineEdit` via son pointeur C++.
+fn read_line_edit(ptr: *mut qtrs::ffi::QLineEdit) -> String {
+    if ptr.is_null() {
+        return String::new();
+    }
+    unsafe { qtrs::ffi::QLineEdit_text(ptr) }
 }
 
 fn load_config() -> AppConfig {
@@ -116,12 +128,16 @@ struct GuiState {
     models_list: Rc<RefCell<ListWidget>>,
     loaded_list: Rc<RefCell<ListWidget>>,
     hardware_label: Rc<RefCell<Label>>,
+    status_label: Rc<RefCell<Label>>,
     train_list: Rc<RefCell<ListWidget>>,
     chat_output: Rc<RefCell<PlainTextEdit>>,
     // Layouts kept alive (rule 13)
     gestion_layout: VBoxLayout,
     moniteur_layout: VBoxLayout,
     finetune_layout: VBoxLayout,
+    // Nested row layouts (server/API/chat) : un QLayout local serait détruit
+    // au retour de build_ui, laissant le widget parent sans layout.
+    row_layouts: Vec<HBoxLayout>,
 }
 
 impl GuiState {
@@ -132,11 +148,13 @@ impl GuiState {
             models_list: Rc::new(RefCell::new(ListWidget::new().build())),
             loaded_list: Rc::new(RefCell::new(ListWidget::new().build())),
             hardware_label: Rc::new(RefCell::new(Label::new("Chargement...").build())),
+            status_label: Rc::new(RefCell::new(Label::new("Prêt.").build())),
             train_list: Rc::new(RefCell::new(ListWidget::new().build())),
             chat_output: Rc::new(RefCell::new(PlainTextEdit::new().build())),
             gestion_layout: VBoxLayout::new(),
             moniteur_layout: VBoxLayout::new(),
             finetune_layout: VBoxLayout::new(),
+            row_layouts: Vec::new(),
         }
     }
 
@@ -150,6 +168,7 @@ impl GuiState {
             models_list: Rc::clone(&self.models_list),
             loaded_list: Rc::clone(&self.loaded_list),
             hardware_label: Rc::clone(&self.hardware_label),
+            status_label: Rc::clone(&self.status_label),
             train_list: Rc::clone(&self.train_list),
             chat_output: Rc::clone(&self.chat_output),
         }
@@ -165,6 +184,7 @@ struct UiHandles {
     models_list: Rc<RefCell<ListWidget>>,
     loaded_list: Rc<RefCell<ListWidget>>,
     hardware_label: Rc<RefCell<Label>>,
+    status_label: Rc<RefCell<Label>>,
     train_list: Rc<RefCell<ListWidget>>,
     chat_output: Rc<RefCell<PlainTextEdit>>,
 }
@@ -173,32 +193,39 @@ struct UiHandles {
 // Worker thread
 // ---------------------------------------------------------------------------
 
-fn worker_loop(cfg: AppConfig, rx: mpsc::Receiver<WorkerMsg>, tx: mpsc::Sender<UiMsg>) {
+fn worker_loop(shared: SharedConfig, rx: mpsc::Receiver<WorkerMsg>, tx: mpsc::Sender<UiMsg>) {
     loop {
         let msg = match rx.recv() {
             Ok(m) => m,
             Err(_) => break,
         };
 
+        // Adresse lue à chaque requête : une modification dans l'UI est prise
+        // en compte immédiatement, sans redémarrer le thread.
+        let server = {
+            let g = shared.lock().unwrap();
+            g.server.clone()
+        };
+
         let result = match msg {
-            WorkerMsg::GetVersion => unsloth::get_version(&cfg.server).map(UiMsg::ServerVersion),
-            WorkerMsg::ListModels => unsloth::list_models(&cfg.server).map(UiMsg::ModelsRefreshed),
-            WorkerMsg::LoadModel { model_path } => unsloth::load_model(&cfg.server, &model_path)
+            WorkerMsg::GetVersion => unsloth::get_version(&server).map(UiMsg::ServerVersion),
+            WorkerMsg::ListModels => unsloth::list_models(&server).map(UiMsg::ModelsRefreshed),
+            WorkerMsg::LoadModel { model_path } => unsloth::load_model(&server, &model_path)
                 .map(|_| UiMsg::LoadProgress { model_path, progress: unsloth::LoadProgress { state: "loaded".into(), progress: 1.0, message: None } }),
-            WorkerMsg::UnloadModel { model_path } => unsloth::unload_model(&cfg.server, &model_path)
+            WorkerMsg::UnloadModel { model_path } => unsloth::unload_model(&server, &model_path)
                 .map(|_| UiMsg::LoadProgress { model_path, progress: unsloth::LoadProgress { state: "unloaded".into(), progress: 1.0, message: None } }),
-            WorkerMsg::GetHardware => unsloth::get_hardware(&cfg.server).map(UiMsg::HardwareRefreshed),
-            WorkerMsg::ListTrainRuns => unsloth::list_training_runs(&cfg.server).map(UiMsg::TrainRunsRefreshed),
-            WorkerMsg::StopTraining { run_id } => unsloth::stop_training(&cfg.server, &run_id)
+            WorkerMsg::GetHardware => unsloth::get_hardware(&server).map(UiMsg::HardwareRefreshed),
+            WorkerMsg::ListTrainRuns => unsloth::list_training_runs(&server).map(UiMsg::TrainRunsRefreshed),
+            WorkerMsg::StopTraining { run_id } => unsloth::stop_training(&server, &run_id)
                 .map(|_| UiMsg::TrainRunsRefreshed(Vec::new())),
-            WorkerMsg::GetTrainStatus { run_id } => unsloth::get_training_status(&cfg.server, &run_id)
+            WorkerMsg::GetTrainStatus { run_id } => unsloth::get_training_status(&server, &run_id)
                 .map(|v| UiMsg::TrainStatus { run_id, status: v }),
-            WorkerMsg::DownloadModel { repo_id } => unsloth::download_model(&cfg.server, &repo_id)
+            WorkerMsg::DownloadModel { repo_id } => unsloth::download_model(&server, &repo_id)
                 .map(|_| UiMsg::DownloadsRefreshed(Vec::new())),
-            WorkerMsg::ListDownloads => unsloth::get_active_downloads(&cfg.server).map(UiMsg::DownloadsRefreshed),
-            WorkerMsg::Chat { model, messages } => unsloth::chat_completion(&cfg.server, &model, &messages)
+            WorkerMsg::ListDownloads => unsloth::get_active_downloads(&server).map(UiMsg::DownloadsRefreshed),
+            WorkerMsg::Chat { model, messages } => unsloth::chat_completion(&server, &model, &messages)
                 .map(|r| UiMsg::ChatResponse(serde_json::to_string(&r).unwrap_or_default())),
-            WorkerMsg::StartTraining { params } => unsloth::start_training(&cfg.server, &params)
+            WorkerMsg::StartTraining { params } => unsloth::start_training(&server, &params)
                 .map(|_| UiMsg::TrainRunsRefreshed(Vec::new())),
         };
 
@@ -232,15 +259,96 @@ fn fmt_progress(p: f64) -> String {
 /// Layouts don't implement AsWidget, so we wrap each in a container Widget + set_vlayout.
 // ---------------------------------------------------------------------------
 
-fn build_ui(state: &mut GuiState) -> TabWidget {
+fn build_ui(state: &mut GuiState, tx: mpsc::SyncSender<WorkerMsg>, shared: SharedConfig) -> TabWidget {
     let mut tabs = TabWidget::new().build();
 
-    // === TAB 1: Gestion (Models + Downloads) ===
-    state.gestion_layout.add(Label::new("Serveur :").build());
-    state.gestion_layout.add(LineEdit::new(state.server.borrow().as_str()).read_only(true).build());
-    state.gestion_layout.add(PushButton::new("⟳ Rafraîchir").on_clicked({
-        move || { /* periodic poll sends messages via timer */ }
-    }).build());
+    // === TAB 1: Gestion (config serveur, models, downloads) ===
+    // Champs éditiables inline (pas de dialogue modal dont les widgets sont
+    // détruits) : on garde le pointeur C++ de chaque QLineEdit pour le lire au
+    // moment du clic.
+    let srv_row = Widget::new().build();
+    let mut srv_l = HBoxLayout::with_parent(&srv_row);
+    let url_edit = LineEdit::new(state.server.borrow().as_str()).build();
+    let url_ptr = AsWidget::widget_ptr(&url_edit) as *mut qtrs::ffi::QLineEdit;
+    srv_l.add(url_edit);
+
+    // Clé API (créée avant les boutons pour que son pointeur soit disponible).
+    let api_row = Widget::new().build();
+    let mut api_l = HBoxLayout::with_parent(&api_row);
+    let api_edit = LineEdit::new(state.api_key.borrow().as_str()).build();
+    api_edit.set_echo_mode(2); // 2 = Password
+    let api_ptr = AsWidget::widget_ptr(&api_edit) as *mut qtrs::ffi::QLineEdit;
+    api_l.add(api_edit);
+
+    // « Tester » : lit l'adresse courante et interroge /api/version.
+    let test_btn = PushButton::new("Tester").on_clicked({
+        let status = Rc::clone(&state.status_label);
+        move || {
+            let url = read_line_edit(url_ptr).trim().to_string();
+            if url.is_empty() {
+                status.borrow_mut().set_text("Adresse serveur vide.");
+                return;
+            }
+            match unsloth::get_version(&url) {
+                Ok(v) => status.borrow_mut().set_text(&format!("Connecté — Unsloth Studio v{v}")),
+                Err(e) => status.borrow_mut().set_text(&format!("Échec de connexion : {e}")),
+            }
+        }
+    }).build();
+    srv_l.add(test_btn);
+
+    // « Enregistrer » : persiste, met à jour la config partagée + le worker.
+    let save_btn = PushButton::new("Enregistrer").on_clicked({
+        let status = Rc::clone(&state.status_label);
+        let server_rc = Rc::clone(&state.server);
+        let key_rc = Rc::clone(&state.api_key);
+        let shared2 = Arc::clone(&shared);
+        let tx2 = tx.clone();
+        move || {
+            let url = read_line_edit(url_ptr).trim().to_string();
+            if url.is_empty() {
+                status.borrow_mut().set_text("Adresse serveur vide — rien enregistré.");
+                return;
+            }
+            let key = read_line_edit(api_ptr).trim().to_string();
+            let cfg = AppConfig { server: url.clone(), api_key: key.clone() };
+            save_config(&cfg);
+            *shared2.lock().unwrap() = cfg;
+            *server_rc.borrow_mut() = url.clone();
+            *key_rc.borrow_mut() = key.clone();
+            unsloth::set_api_key(if key.is_empty() { None } else { Some(key) });
+            status.borrow_mut().set_text(&format!("Adresse enregistrée : {url}"));
+            // Rafraîchissement immédiat avec la nouvelle adresse.
+            let _ = tx2.try_send(WorkerMsg::GetVersion);
+            let _ = tx2.try_send(WorkerMsg::ListModels);
+            let _ = tx2.try_send(WorkerMsg::GetHardware);
+        }
+    }).build();
+    srv_l.add(save_btn);
+
+    // « Rafraîchir » : relance un cycle de requêtes tout de suite.
+    let refresh_btn = PushButton::new("⟳ Rafraîchir").on_clicked({
+        let tx2 = tx.clone();
+        move || {
+            let _ = tx2.try_send(WorkerMsg::GetVersion);
+            let _ = tx2.try_send(WorkerMsg::ListModels);
+            let _ = tx2.try_send(WorkerMsg::GetHardware);
+            let _ = tx2.try_send(WorkerMsg::ListTrainRuns);
+        }
+    }).build();
+
+    // Callbacks construits : on ajoute les lignes dans l'ordre visuel.
+    state.gestion_layout.add(Label::new("Serveur Unsloth Studio (ex : http://192.168.122.1:18054)").build());
+    state.gestion_layout.add(srv_row);
+    state.gestion_layout.add(Label::new("Clé API (facultatif — laisser vide si non requise)").build());
+    state.gestion_layout.add(api_row);
+    state.gestion_layout.add(refresh_btn);
+
+    // Ligne de statut (retour des boutons Tester/Enregistrer).
+    let status_sa = ScrollArea::new().set_widget_resizable(true).build();
+    status_sa.set_widget(&*state.status_label.borrow());
+    state.gestion_layout.add(status_sa);
+
     state.gestion_layout.add(Label::new("Modèles disponibles :").build());
     let models_sa = ScrollArea::new().set_widget_resizable(true).build();
     models_sa.set_widget(&*state.models_list.borrow());
@@ -249,16 +357,10 @@ fn build_ui(state: &mut GuiState) -> TabWidget {
     let loaded_sa = ScrollArea::new().set_widget_resizable(true).build();
     loaded_sa.set_widget(&*state.loaded_list.borrow());
     state.gestion_layout.add(loaded_sa);
-    state.gestion_layout.add(PushButton::new("⚙ Config serveur").on_clicked({
-        let server = state.server.clone();
-        let api_key = state.api_key.clone();
-        move || {
-            show_config_dialog(&AppConfig {
-                server: server.borrow().clone(),
-                api_key: api_key.borrow().clone(),
-            });
-        }
-    }).build());
+
+    // Garde les layouts de ligne en vie (sinon QLayout détruit au return).
+    state.row_layouts.push(srv_l);
+    state.row_layouts.push(api_l);
 
     // Wrap layout in container widget (layouts don't implement AsWidget)
     let mut gestion_widget = Widget::new().build();
@@ -291,15 +393,15 @@ fn build_ui(state: &mut GuiState) -> TabWidget {
     }).build());
     state.finetune_layout.add(Label::new("Chat (OpenAI-compatible) :").build());
 
-    // Chat input row: container Widget + HBoxLayout (nested layout pattern)
-    let mut chat_row_container = Widget::new().build();
-    let mut chat_input_layout = HBoxLayout::new();
+    // Chat input row: container Widget + HBoxLayout (kept alive via row_layouts)
+    let chat_row_container = Widget::new().build();
+    let mut chat_input_layout = HBoxLayout::with_parent(&chat_row_container);
     chat_input_layout.add(LineEdit::new("").build());
     chat_input_layout.add(PushButton::new("Envoyer").on_clicked({
         move || {}
     }).build());
-    chat_row_container.set_hlayout(chat_input_layout.layout_ptr() as *mut _);
     state.finetune_layout.add(chat_row_container);
+    state.row_layouts.push(chat_input_layout);
 
     let chat_sa = ScrollArea::new().set_widget_resizable(true).build();
     chat_sa.set_widget(&*state.chat_output.borrow());
@@ -310,22 +412,6 @@ fn build_ui(state: &mut GuiState) -> TabWidget {
     tabs.add_tab(Box::new(finetune_widget), "Fine-tuning");
 
     tabs
-}
-
-fn show_config_dialog(cfg: &AppConfig) {
-    let _dialog = Dialog::new()
-        .title("Configuration serveur")
-        .modal(true)
-        .size(450, 200)
-        .build(|layout| {
-            layout.add(Label::new(format!("Serveur actuel : {}", cfg.server)).build());
-            layout.add(Label::new("Nouveau serveur (ex: http://192.168.122.1:18054)").build());
-            layout.add(LineEdit::new("").build());
-            layout.add(Label::new("Clé API (sk-uns...)").build());
-            layout.add(LineEdit::new("").build());
-            layout.add(PushButton::new("Sauver").on_clicked(|| {}).build());
-        });
-    _dialog.show();
 }
 
 fn show_train_dialog() {
@@ -361,14 +447,16 @@ fn main() {
     let (tx_worker, rx_worker) = mpsc::sync_channel::<WorkerMsg>(10);
     let (tx_ui, rx_ui) = mpsc::channel::<UiMsg>();
 
+    // Config partagée : l'UI peut changer l'adresse/la clé à chaud.
+    let shared: SharedConfig = Arc::new(Mutex::new(cfg.clone()));
+
     // Shared state — Rc so it can be cloned into closures safely
     let mut gui = GuiState::new(&cfg);
 
-    // Worker thread — cfg is moved in here; worker receives via rx_worker and
-    // reports back through tx_ui, pumped into the widgets by the UI timer below.
-    let worker_cfg = cfg.clone();
+    // Worker thread — lit la config partagée à chaque requête ; renvoie via tx_ui.
+    let shared_worker = Arc::clone(&shared);
     let tx_ui_worker = tx_ui.clone();
-    std::thread::spawn(move || worker_loop(worker_cfg, rx_worker, tx_ui_worker));
+    std::thread::spawn(move || worker_loop(shared_worker, rx_worker, tx_ui_worker));
 
     let window = MainWindow::new()
         .window_title("Unsloth Studio Manager")
@@ -376,7 +464,7 @@ fn main() {
         .build();
     window.show();
 
-    let tabs = build_ui(&mut gui);
+    let tabs = build_ui(&mut gui, tx_worker.clone(), Arc::clone(&shared));
     window.set_central_widget(&tabs);
 
     // Timer for periodic polling — sends WorkerMsg::ListModels + GetHardware every 2s
