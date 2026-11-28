@@ -12,6 +12,7 @@
   <content_rating type="oars-1.1"/>
   <launchable type="desktop-id">unsloth-manager-qt.desktop</launchable>
   <releases>
+    <release version="0.1.3" date="2026-11-28">Connect to the real Unsloth backend: correct endpoints and response schemas, authenticated requests, models and hardware now populate.</release>
     <release version="0.1.2" date="2026-11-28">Editable server address (applied live), app icon, status feedback.</release>
     <release version="0.1.1" date="2026-11-28">Fix GUI: window now renders (Qt event loop), worker→UI channel wired, live hardware label.</release>
     <release version="0.1.0" date="2026-11-28">Initial release.</release>

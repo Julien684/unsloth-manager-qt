@@ -494,7 +494,9 @@ fn main() {
 fn handle_ui_msg(h: &UiHandles, msg: UiMsg) {
     match msg {
         UiMsg::ServerVersion(v) => {
-            println!("Unsloth Studio v{}", v);
+            h.status_label
+                .borrow_mut()
+                .set_text(&format!("Connecté — Unsloth Studio v{v}"));
         }
         UiMsg::ModelsRefreshed(models) => {
             {
