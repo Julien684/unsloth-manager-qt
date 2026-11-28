@@ -497,18 +497,19 @@ fn handle_ui_msg(h: &UiHandles, msg: UiMsg) {
             println!("Unsloth Studio v{}", v);
         }
         UiMsg::ModelsRefreshed(models) => {
-            let list = h.models_list.borrow_mut();
-            list.clear();
-            for m in &models {
-                let status = if m.is_loaded.unwrap_or(false) || m.status.as_deref() == Some("loaded") {
-                    "✓ Chargé"
-                } else if m.status.as_deref() == Some("unloaded") {
-                    "○ Déchargé"
-                } else {
-                    "—"
-                };
-                let name = m.display_name.as_ref().unwrap_or(&m.name);
-                list.add_item(&format!("{} {}", name, status));
+            {
+                let list = h.models_list.borrow_mut();
+                list.clear();
+                for m in &models {
+                    let status = if m.loaded() { "✓ Chargé" } else { "○ Déchargé" };
+                    list.add_item(&format!("{} {}", m.display(), status));
+                }
+            }
+            // Alimente aussi la liste « Modèles chargés ».
+            let loaded = h.loaded_list.borrow_mut();
+            loaded.clear();
+            for m in models.iter().filter(|m| m.loaded()) {
+                loaded.add_item(&format!("{} [{}]", m.display(), m.quant.as_deref().unwrap_or("?")));
             }
         }
         UiMsg::LoadedModelsRefreshed(models) => {
@@ -557,7 +558,7 @@ fn handle_ui_msg(h: &UiHandles, msg: UiMsg) {
             for r in &runs {
                 list.add_item(&format!(
                     "[{}] {} - Dataset: {} ({:.0}%)",
-                    r.status, r.id, r.model, r.progress * 100.0
+                    r.status, r.id, r.model, r.progress() * 100.0
                 ));
             }
         }
