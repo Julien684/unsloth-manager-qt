@@ -18,9 +18,10 @@ import zipfile
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 NAME = "unsloth-manager-qt"
-VERSION = "0.1.1"
+APPID = "fr.julien68.UnslothStudioManager"
+VERSION = "0.1.2"
 DEB_REV = "1"
-EOPKG_RELEASE = 2            # strictly > previous published release (1) so `eopkg up` upgrades
+EOPKG_RELEASE = 3            # strictly > previous published release (2) so `eopkg up` upgrades
 ARCH_DEB = "amd64"
 ARCH_EOPKG = "x86_64"
 MAINTAINER = "Julien <julien@depoa.julien68.fr>"
@@ -38,14 +39,21 @@ DIST = os.path.join(ROOT, "dist")
 # Payload: destination path inside the package -> (source path, mode, pisi type)
 def payload():
     lic = os.path.join(ROOT, "LICENSE")
-    return {
+    files = {
         f"usr/bin/{NAME}": (BIN, 0o755, "executable"),
         f"usr/share/applications/{NAME}.desktop": (
             os.path.join(ROOT, f"{NAME}.desktop"), 0o644, "data"),
-        "usr/share/metainfo/fr.julien68.UnslothStudioManager.metainfo.xml": (
-            os.path.join(ROOT, "fr.julien68.UnslothStudioManager.metainfo.xml"), 0o644, "data"),
+        f"usr/share/metainfo/{APPID}.metainfo.xml": (
+            os.path.join(ROOT, f"{APPID}.metainfo.xml"), 0o644, "data"),
         f"usr/share/licenses/{NAME}/LICENSE": (lic, 0o644, "data"),
+        # Loose icon for the desktop entry / task switcher.
+        f"usr/share/pixmaps/{APPID}.png": (os.path.join(ROOT, "icons", f"{APPID}-256.png"), 0o644, "data"),
     }
+    # hicolor theme PNGs (24..256) so AppStream/Discover and shells find it.
+    for px in (24, 32, 48, 64, 128, 256):
+        files[f"usr/share/icons/hicolor/{px}x{px}/apps/{APPID}.png"] = (
+            os.path.join(ROOT, "icons", f"{APPID}-{px}.png"), 0o644, "data")
+    return files
 
 
 def deb_depends():
