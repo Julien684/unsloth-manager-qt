@@ -159,6 +159,96 @@ pub struct DownloadTask {
     pub message: Option<String>,
 }
 
+/// A cached GGUF repo on disk (GET /api/hub/cached-gguf → cached[]).
+#[derive(Debug, Clone, Deserialize, Default)]
+pub struct CachedGgufRepo {
+    #[serde(default)]
+    pub repo_id: String,
+    #[serde(default)]
+    pub format_variant: Option<String>,
+    #[serde(default)]
+    pub size_bytes: i64,
+    #[serde(default)]
+    pub cache_path: Option<String>,
+}
+
+/// A GGUF quantization variant in a repo (GET /api/hub/gguf-variants → variants[]).
+#[derive(Debug, Clone, Deserialize, Default)]
+pub struct GgufVariant {
+    #[serde(default)]
+    pub filename: String,
+    #[serde(default)]
+    pub quant: String,
+    #[serde(default)]
+    pub downloaded: bool,
+    /// Nouveau blob GGUF disponible sur Hugging Face pour cette variante.
+    #[serde(default)]
+    pub update_available: bool,
+    #[serde(default)]
+    pub size_bytes: i64,
+    #[serde(default)]
+    pub download_remaining_bytes: Option<i64>,
+}
+
+impl GgufVariant {
+    /// Libellé affichable : le label quant, sinon le nom de fichier.
+    pub fn label(&self) -> &str {
+        if self.quant.is_empty() {
+            &self.filename
+        } else {
+            &self.quant
+        }
+    }
+}
+
+/// A cached non-GGUF repo — safetensors snapshot, diffusers pipeline, adapter
+/// (GET /api/hub/cached-models → cached[]).
+#[derive(Debug, Clone, Deserialize, Default)]
+pub struct CachedModelRepo {
+    #[serde(default)]
+    pub repo_id: String,
+    #[serde(default)]
+    pub size_bytes: i64,
+    #[serde(default)]
+    pub model_format: Option<String>,
+    #[serde(default)]
+    pub quant_method: Option<String>,
+    #[serde(default)]
+    pub pipeline_tag: Option<String>,
+    #[serde(default)]
+    pub partial: bool,
+    #[serde(default)]
+    pub single_file: bool,
+}
+
+impl CachedModelRepo {
+    /// Libellé affichable : repo_id suffixé du format quand il est connu.
+    pub fn display(&self) -> String {
+        match self.model_format.as_deref() {
+            Some(f) if !f.is_empty() => format!("{} ({})", self.repo_id, f),
+            _ => self.repo_id.clone(),
+        }
+    }
+}
+
+/// Une mise à jour disponible pour un modèle local (repo + variante).
+#[derive(Debug, Clone)]
+pub struct ModelUpdate {
+    pub repo_id: String,
+    pub variant: Option<String>,
+    pub size_bytes: i64,
+}
+
+impl ModelUpdate {
+    /// Résumé lisible d'une entrée « mise à jour disponible ».
+    pub fn describe(&self) -> String {
+        match &self.variant {
+            Some(v) if !v.is_empty() => format!("{} [{}]", self.repo_id, v),
+            _ => self.repo_id.clone(),
+        }
+    }
+}
+
 /// Active-model memory placement (GET /api/inference/status).
 /// `gpu_weights_mib` / `host_weights_mib` give the GPU-vs-CPU weight split;
 /// `offloaded_layers` vs `offload_total_layers`/`n_layers` says how much of the
@@ -193,6 +283,104 @@ pub struct InferenceStatus {
     pub memory_warning: Option<String>,
     #[serde(default)]
     pub cpu_fallback_reason: Option<String>,
+    // --- État du contexte ---
+    #[serde(default)]
+    pub context_length: Option<i64>,
+    #[serde(default)]
+    pub max_context_length: Option<i64>,
+    #[serde(default)]
+    pub native_context_length: Option<i64>,
+    #[serde(default)]
+    pub requested_context_length: Option<i64>,
+    #[serde(default)]
+    pub cache_type_kv: Option<String>,
+    #[serde(default)]
+    pub engine_kv_cache_dtype: Option<String>,
+    #[serde(default)]
+    pub engine: Option<String>,
+    #[serde(default)]
+    pub engine_precision: Option<String>,
+    #[serde(default)]
+    pub parallel_slots: Option<i64>,
+    #[serde(default)]
+    pub gguf_variant: Option<String>,
+}
+
+/// Paramètres d'échantillonnage effectifs du modèle chargé
+/// (GET /api/inference/sampling-defaults?model=…). Les « tops » sont
+/// `top_p`, `top_k` (+ `min_p`), avec température et pénalités.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct SamplingDefaults {
+    #[serde(default)]
+    pub temperature: Option<f64>,
+    #[serde(default)]
+    pub top_p: Option<f64>,
+    #[serde(default)]
+    pub top_k: Option<f64>,
+    #[serde(default)]
+    pub min_p: Option<f64>,
+    #[serde(default)]
+    pub repetition_penalty: Option<f64>,
+    #[serde(default)]
+    pub presence_penalty: Option<f64>,
+}
+
+/// Une entrée du journal API (GET /api/inference/monitor → entries[]).
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct MonitorEntry {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub model: Option<String>,
+    #[serde(default)]
+    pub status: Option<String>,
+    #[serde(default)]
+    pub context_length: Option<i64>,
+    /// Fraction 0..=1 du contexte utilisée par cette requête.
+    #[serde(default)]
+    pub context_usage: Option<f64>,
+    #[serde(default)]
+    pub prompt_tokens: Option<i64>,
+    #[serde(default)]
+    pub completion_tokens: Option<i64>,
+    #[serde(default)]
+    pub total_tokens: Option<i64>,
+    #[serde(default)]
+    pub tok_per_sec: Option<f64>,
+    #[serde(default)]
+    pub ttft_ms: Option<f64>,
+    #[serde(default)]
+    pub updated_at: Option<f64>,
+    #[serde(default)]
+    pub finished_at: Option<f64>,
+}
+
+/// État du moniteur API (GET /api/inference/monitor).
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct Monitor {
+    #[serde(default)]
+    pub status: Option<String>,
+    #[serde(default)]
+    pub active_model: Option<String>,
+    #[serde(default)]
+    pub context_length: Option<i64>,
+    #[serde(default)]
+    pub active_requests: Option<i64>,
+    #[serde(default)]
+    pub logging_enabled: Option<bool>,
+    #[serde(default)]
+    pub entries: Vec<MonitorEntry>,
+}
+
+impl Monitor {
+    /// Entrée la plus récente (celle terminée ou mise à jour le plus tard).
+    pub fn latest_entry(&self) -> Option<&MonitorEntry> {
+        self.entries.iter().max_by(|a, b| {
+            let ka = a.updated_at.or(a.finished_at).unwrap_or(0.0);
+            let kb = b.updated_at.or(b.finished_at).unwrap_or(0.0);
+            ka.partial_cmp(&kb).unwrap_or(std::cmp::Ordering::Equal)
+        })
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -215,6 +403,24 @@ struct ModelsList {
 struct DownloadsResp {
     #[serde(default)]
     downloads: Vec<DownloadTask>,
+}
+
+#[derive(Deserialize)]
+struct CachedGgufResp {
+    #[serde(default)]
+    cached: Vec<CachedGgufRepo>,
+}
+
+#[derive(Deserialize)]
+struct CachedModelsResp {
+    #[serde(default)]
+    cached: Vec<CachedModelRepo>,
+}
+
+#[derive(Deserialize)]
+struct GgufVariantsResp {
+    #[serde(default)]
+    variants: Vec<GgufVariant>,
 }
 
 #[derive(Deserialize)]
@@ -531,9 +737,101 @@ pub fn get_active_downloads(base: &str) -> Result<Vec<DownloadTask>, UnslothErro
     Ok(r.downloads)
 }
 
+/// Liste des dépôts GGUF présents dans le cache local (GET /api/hub/cached-gguf).
+pub fn list_cached_gguf(base: &str) -> Result<Vec<CachedGgufRepo>, UnslothError> {
+    let r = get_json::<CachedGgufResp>(base, "api/hub/cached-gguf")?;
+    Ok(r.cached)
+}
+
+/// Liste des dépôts non-GGUF en cache — safetensors, diffusers, adapters
+/// (GET /api/hub/cached-models).
+pub fn list_cached_models(base: &str) -> Result<Vec<CachedModelRepo>, UnslothError> {
+    let r = get_json::<CachedModelsResp>(base, "api/hub/cached-models")?;
+    Ok(r.cached)
+}
+
+/// Force le re-téléchargement d'un snapshot safetensors (POST /api/hub/download
+/// sans `gguf_variant` → le serveur rafraîchit le snapshot complet).
+pub fn redownload_safetensors(base: &str, repo_id: &str) -> Result<String, UnslothError> {
+    update_model(base, repo_id, None)
+}
+
+/// Variantes GGUF d'un dépôt (GET /api/hub/gguf-variants?repo_id=…).
+/// `prefer_local_cache=true` demande au serveur d'annoter ce qui est déjà téléchargé.
+pub fn list_gguf_variants(base: &str, repo_id: &str) -> Result<Vec<GgufVariant>, UnslothError> {
+    let path = format!(
+        "api/hub/gguf-variants?repo_id={}&prefer_local_cache=true",
+        percent_encode(repo_id)
+    );
+    let r = get_json::<GgufVariantsResp>(base, &path)?;
+    Ok(r.variants)
+}
+
+/// Scanne tous les GGUF en cache et renvoie ceux dont une variante téléchargée
+/// a un nouveau blob disponible sur Hugging Face (`update_available`).
+/// Une erreur sur un dépôt (réseau, dépôt supprimé) n'invalide pas les autres.
+pub fn scan_updates(base: &str) -> Result<Vec<ModelUpdate>, UnslothError> {
+    let mut updates = Vec::new();
+    for repo in list_cached_gguf(base)? {
+        if repo.repo_id.is_empty() {
+            continue;
+        }
+        let variants = match list_gguf_variants(base, &repo.repo_id) {
+            Ok(v) => v,
+            Err(_) => continue,
+        };
+        for v in variants.iter().filter(|v| v.downloaded && v.update_available) {
+            updates.push(ModelUpdate {
+                repo_id: repo.repo_id.clone(),
+                variant: if v.quant.is_empty() {
+                    None
+                } else {
+                    Some(v.quant.clone())
+                },
+                size_bytes: v.size_bytes,
+            });
+        }
+    }
+    Ok(updates)
+}
+
+/// Force le re-téléchargement d'un modèle (mise à jour en place) via
+/// POST /api/hub/download. Le serveur récupère le nouveau blob et écrase
+/// l'ancien dans le cache HF. `variant` vide/None = snapshot complet.
+pub fn update_model(
+    base: &str,
+    repo_id: &str,
+    variant: Option<&str>,
+) -> Result<String, UnslothError> {
+    let mut body = serde_json::json!({ "repo_id": repo_id });
+    if let Some(v) = variant {
+        let v = v.trim();
+        if !v.is_empty() {
+            body["gguf_variant"] = serde_json::Value::String(v.to_string());
+        }
+    }
+    post_raw(base, "api/hub/download", &body)
+}
+
 /// Active-model placement/memory (GET /api/inference/status).
 pub fn get_inference_status(base: &str) -> Result<InferenceStatus, UnslothError> {
     get_json(base, "api/inference/status")
+}
+
+/// Paramètres d'échantillonnage effectifs d'un modèle
+/// (GET /api/inference/sampling-defaults?model=…).
+pub fn get_sampling_defaults(base: &str, model: &str) -> Result<SamplingDefaults, UnslothError> {
+    let path = format!(
+        "api/inference/sampling-defaults?model={}",
+        percent_encode(model)
+    );
+    get_json(base, &path)
+}
+
+/// Journal d'activité de l'API — entrées avec usage de tokens
+/// (GET /api/inference/monitor).
+pub fn get_monitor(base: &str) -> Result<Monitor, UnslothError> {
+    get_json(base, "api/inference/monitor")
 }
 
 // ---------------------------------------------------------------------------

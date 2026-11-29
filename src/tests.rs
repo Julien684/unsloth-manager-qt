@@ -99,6 +99,157 @@ fn fmt_progress_partial() {
 }
 
 // ---------------------------------------------------------------------------
+// Update detection — parsing des schémas Hub (cached-gguf / gguf-variants)
+// ---------------------------------------------------------------------------
+
+#[test]
+fn cached_gguf_repo_parses() {
+    let json = r#"{"repo_id":"unsloth/Qwen3-4B-GGUF","format_variant":"Q4_K_M","size_bytes":2500000000}"#;
+    let r: unsloth::CachedGgufRepo = serde_json::from_str(json).unwrap();
+    assert_eq!(r.repo_id, "unsloth/Qwen3-4B-GGUF");
+    assert_eq!(r.format_variant.as_deref(), Some("Q4_K_M"));
+    assert_eq!(r.size_bytes, 2_500_000_000);
+}
+
+#[test]
+fn gguf_variant_update_available_flag() {
+    let json = r#"{"filename":"m-Q4_K_M.gguf","quant":"Q4_K_M","downloaded":true,"update_available":true,"size_bytes":10}"#;
+    let v: unsloth::GgufVariant = serde_json::from_str(json).unwrap();
+    assert!(v.downloaded);
+    assert!(v.update_available);
+    assert_eq!(v.label(), "Q4_K_M");
+}
+
+#[test]
+fn gguf_variant_defaults_when_fields_absent() {
+    // Un serveur plus ancien peut omettre update_available : doit défauter à false.
+    let json = r#"{"quant":"Q8_0"}"#;
+    let v: unsloth::GgufVariant = serde_json::from_str(json).unwrap();
+    assert!(!v.update_available);
+    assert!(!v.downloaded);
+    assert_eq!(v.label(), "Q8_0");
+}
+
+#[test]
+fn gguf_variant_label_falls_back_to_filename() {
+    let json = r#"{"filename":"model.gguf","quant":""}"#;
+    let v: unsloth::GgufVariant = serde_json::from_str(json).unwrap();
+    assert_eq!(v.label(), "model.gguf");
+}
+
+#[test]
+fn model_update_describe_with_variant() {
+    let u = unsloth::ModelUpdate {
+        repo_id: "unsloth/Qwen3-4B-GGUF".into(),
+        variant: Some("Q4_K_M".into()),
+        size_bytes: 0,
+    };
+    assert_eq!(u.describe(), "unsloth/Qwen3-4B-GGUF [Q4_K_M]");
+}
+
+#[test]
+fn model_update_describe_without_variant() {
+    let u = unsloth::ModelUpdate {
+        repo_id: "unsloth/Llama-3-GGUF".into(),
+        variant: None,
+        size_bytes: 0,
+    };
+    assert_eq!(u.describe(), "unsloth/Llama-3-GGUF");
+}
+
+#[test]
+fn cached_model_repo_safetensors_parses() {
+    let json = r#"{"repo_id":"unsloth/llama-3-8b","model_format":"safetensors","quant_method":"bf16","size_bytes":16000000000}"#;
+    let m: unsloth::CachedModelRepo = serde_json::from_str(json).unwrap();
+    assert_eq!(m.repo_id, "unsloth/llama-3-8b");
+    assert_eq!(m.model_format.as_deref(), Some("safetensors"));
+    assert_eq!(m.quant_method.as_deref(), Some("bf16"));
+    assert_eq!(m.display(), "unsloth/llama-3-8b (safetensors)");
+}
+
+#[test]
+fn cached_model_repo_display_without_format() {
+    let json = r#"{"repo_id":"org/model"}"#;
+    let m: unsloth::CachedModelRepo = serde_json::from_str(json).unwrap();
+    assert_eq!(m.display(), "org/model");
+    assert!(!m.partial);
+}
+
+// ---------------------------------------------------------------------------
+// Moniteur — état du contexte + paramètres d'échantillonnage (tops)
+// ---------------------------------------------------------------------------
+
+#[test]
+fn sampling_defaults_parses() {
+    let json = r#"{"temperature":0.6,"top_p":0.95,"top_k":20,"min_p":0.01,"repetition_penalty":1.0,"presence_penalty":0.0}"#;
+    let s: unsloth::SamplingDefaults = serde_json::from_str(json).unwrap();
+    assert_eq!(s.temperature, Some(0.6));
+    assert_eq!(s.top_p, Some(0.95));
+    assert_eq!(s.top_k, Some(20.0));
+    assert_eq!(s.min_p, Some(0.01));
+    assert_eq!(s.presence_penalty, Some(0.0));
+}
+
+#[test]
+fn sampling_defaults_absent_fields_are_none() {
+    let s: unsloth::SamplingDefaults = serde_json::from_str("{}").unwrap();
+    assert!(s.top_p.is_none());
+    assert!(s.top_k.is_none());
+    assert!(s.temperature.is_none());
+}
+
+#[test]
+fn inference_status_context_fields_parse() {
+    let json = r#"{"loaded":["m"],"context_length":8192,"max_context_length":32768,"native_context_length":131072,"requested_context_length":32768,"cache_type_kv":"q8_0","engine":"llama_cpp","parallel_slots":1}"#;
+    let st: unsloth::InferenceStatus = serde_json::from_str(json).unwrap();
+    assert_eq!(st.context_length, Some(8192));
+    assert_eq!(st.max_context_length, Some(32768));
+    assert_eq!(st.native_context_length, Some(131072));
+    assert_eq!(st.requested_context_length, Some(32768));
+    assert_eq!(st.cache_type_kv.as_deref(), Some("q8_0"));
+    assert_eq!(st.engine.as_deref(), Some("llama_cpp"));
+    assert_eq!(st.parallel_slots, Some(1));
+}
+
+#[test]
+fn inference_status_context_absent_is_none() {
+    let json = r#"{"loaded":[]}"#;
+    let st: unsloth::InferenceStatus = serde_json::from_str(json).unwrap();
+    assert!(st.context_length.is_none());
+    assert!(st.max_context_length.is_none());
+    assert!(st.cache_type_kv.is_none());
+}
+
+#[test]
+fn monitor_parses_entries_and_usage() {
+    let json = r#"{"status":"ready","active_model":"m","context_length":32768,"active_requests":1,"logging_enabled":true,"entries":[{"id":"a","model":"m","total_tokens":100,"prompt_tokens":80,"completion_tokens":20,"context_usage":0.5,"updated_at":10.0},{"id":"b","model":"m","total_tokens":300,"prompt_tokens":200,"completion_tokens":100,"context_usage":0.9,"updated_at":20.0}]}"#;
+    let mon: unsloth::Monitor = serde_json::from_str(json).unwrap();
+    assert_eq!(mon.active_requests, Some(1));
+    assert_eq!(mon.entries.len(), 2);
+    let latest = mon.latest_entry().unwrap();
+    assert_eq!(latest.id, "b");
+    assert_eq!(latest.total_tokens, Some(300));
+    assert_eq!(latest.prompt_tokens, Some(200));
+    assert_eq!(latest.context_usage, Some(0.9));
+}
+
+#[test]
+fn monitor_defaults_when_empty() {
+    let mon: unsloth::Monitor = serde_json::from_str("{}").unwrap();
+    assert!(mon.entries.is_empty());
+    assert!(mon.latest_entry().is_none());
+    assert_eq!(mon.logging_enabled, None);
+}
+
+#[test]
+fn monitor_entry_missing_tokens_are_none() {
+    let e: unsloth::MonitorEntry = serde_json::from_str(r#"{"id":"x"}"#).unwrap();
+    assert!(e.total_tokens.is_none());
+    assert!(e.tok_per_sec.is_none());
+    assert!(e.ttft_ms.is_none());
+}
+
+// ---------------------------------------------------------------------------
 // UnslothError display
 // ---------------------------------------------------------------------------
 
@@ -121,14 +272,14 @@ fn unsloth_error_unreachable_display() {
 }
 
 // ---------------------------------------------------------------------------
-// Integration tests (require VM running at 192.168.122.1:18054)
+// Integration tests (require a reachable Unsloth server; set VM_URL accordingly)
 // ---------------------------------------------------------------------------
 
 #[cfg(feature = "integration_test")]
 mod integration {
     use unsloth_manager_qt::unsloth;
 
-    const VM_URL: &str = "http://192.168.122.1:18054";
+    const VM_URL: &str = "http://localhost:18054";
 
     #[test]
     fn get_version_reachable() {
