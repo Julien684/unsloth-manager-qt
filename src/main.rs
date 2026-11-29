@@ -1056,6 +1056,17 @@ fn handle_ui_msg(h: &UiHandles, msg: UiMsg) {
                 .set_text(&format!("Connecté — Unsloth Studio v{v}"));
         }
         UiMsg::ModelsRefreshed(models) => {
+            // Le timer recharge la liste toutes les 2 s ; sans ça, clear()
+            // réinitialise la sélection et le modèle se « désélectionne » seul.
+            // On mémorise la sélection par identifiant puis on la restaure.
+            let selected_id = {
+                let row = h.models_list.borrow().current_row();
+                if row >= 0 {
+                    h.model_ids.borrow().get(row as usize).cloned()
+                } else {
+                    None
+                }
+            };
             {
                 let list = h.models_list.borrow_mut();
                 list.clear();
@@ -1065,7 +1076,14 @@ fn handle_ui_msg(h: &UiHandles, msg: UiMsg) {
                 }
             }
             // Garde les identifiants dans l'ordre de la liste (pour Charger/Décharger).
-            *h.model_ids.borrow_mut() = models.iter().map(|m| m.id.clone()).collect();
+            let new_ids: Vec<String> = models.iter().map(|m| m.id.clone()).collect();
+            *h.model_ids.borrow_mut() = new_ids.clone();
+            // Restaure la sélection si le modèle est toujours présent.
+            if let Some(sel) = selected_id {
+                if let Some(pos) = new_ids.iter().position(|id| *id == sel) {
+                    h.models_list.borrow().set_current_row(pos as i32);
+                }
+            }
             // Alimente aussi la liste « Modèles chargés ».
             let loaded = h.loaded_list.borrow_mut();
             loaded.clear();
