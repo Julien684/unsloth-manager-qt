@@ -249,6 +249,28 @@ fn monitor_entry_missing_tokens_are_none() {
     assert!(e.ttft_ms.is_none());
 }
 
+#[test]
+fn update_mark_green_orange_or_none() {
+    let scan = unsloth::UpdateScan {
+        updates: vec![unsloth::ModelUpdate {
+            repo_id: "unsloth/Qwen3-4B-GGUF".into(),
+            variant: Some("Q4_K_M".into()),
+            size_bytes: 0,
+        }],
+        up_to_date: vec!["unsloth/Llama-3-8B-GGUF".into()],
+    };
+    let opt = Some(scan);
+    // MAJ dispo → orange, y compris si l'id contient la variante ou un chemin.
+    assert_eq!(crate::update_mark(&opt, "unsloth/Qwen3-4B-GGUF", "Qwen3"), "🟧");
+    assert_eq!(crate::update_mark(&opt, "unsloth/Qwen3-4B-GGUF:Q4_K_M", "Qwen3"), "🟧");
+    // À jour → vert.
+    assert_eq!(crate::update_mark(&opt, "unsloth/Llama-3-8B-GGUF", "Llama3"), "🟩");
+    // Non couvert par le scan → aucun carré.
+    assert_eq!(crate::update_mark(&opt, "unsloth/Other", "Other"), "");
+    // Pas encore de scan → aucun carré.
+    assert_eq!(crate::update_mark(&None, "x", "x"), "");
+}
+
 // ---------------------------------------------------------------------------
 // UnslothError display
 // ---------------------------------------------------------------------------

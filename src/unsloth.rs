@@ -767,11 +767,22 @@ pub fn list_gguf_variants(base: &str, repo_id: &str) -> Result<Vec<GgufVariant>,
     Ok(r.variants)
 }
 
+/// Résultat d'un scan de mises à jour : dépôts avec MAJ + dépôts déjà à jour.
+#[derive(Debug, Clone, Default)]
+pub struct UpdateScan {
+    /// Modèles avec un nouveau blob disponible.
+    pub updates: Vec<ModelUpdate>,
+    /// Dépôts GGUF vérifiés et déjà à jour.
+    pub up_to_date: Vec<String>,
+}
+
 /// Scanne tous les GGUF en cache et renvoie ceux dont une variante téléchargée
-/// a un nouveau blob disponible sur Hugging Face (`update_available`).
+/// a un nouveau blob disponible sur Hugging Face (`update_available`), plus la
+/// liste des dépôts vérifiés déjà à jour.
 /// Une erreur sur un dépôt (réseau, dépôt supprimé) n'invalide pas les autres.
-pub fn scan_updates(base: &str) -> Result<Vec<ModelUpdate>, UnslothError> {
+pub fn scan_updates(base: &str) -> Result<UpdateScan, UnslothError> {
     let mut updates = Vec::new();
+    let mut up_to_date = Vec::new();
     for repo in list_cached_gguf(base)? {
         if repo.repo_id.is_empty() {
             continue;
@@ -780,7 +791,9 @@ pub fn scan_updates(base: &str) -> Result<Vec<ModelUpdate>, UnslothError> {
             Ok(v) => v,
             Err(_) => continue,
         };
+        let mut had_update = false;
         for v in variants.iter().filter(|v| v.downloaded && v.update_available) {
+            had_update = true;
             updates.push(ModelUpdate {
                 repo_id: repo.repo_id.clone(),
                 variant: if v.quant.is_empty() {
@@ -791,8 +804,11 @@ pub fn scan_updates(base: &str) -> Result<Vec<ModelUpdate>, UnslothError> {
                 size_bytes: v.size_bytes,
             });
         }
+        if !had_update {
+            up_to_date.push(repo.repo_id.clone());
+        }
     }
-    Ok(updates)
+    Ok(UpdateScan { updates, up_to_date })
 }
 
 /// Force le re-téléchargement d'un modèle (mise à jour en place) via

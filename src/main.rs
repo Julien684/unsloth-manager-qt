@@ -95,7 +95,7 @@ enum UiMsg {
     UnloadError(String),
     DownloadStarted(String),
     DownloadsRefreshed(Vec<unsloth::DownloadTask>),
-    ModelUpdatesFound(Vec<unsloth::ModelUpdate>),
+    ModelUpdatesFound(unsloth::UpdateScan),
     UpdateCheckError(String),
     UpdateReport { ok: usize, fail: usize, errors: Vec<String> },
     CachedModelsRefreshed(Vec<unsloth::CachedModelRepo>),
@@ -154,6 +154,8 @@ struct GuiState {
     train_list: Rc<RefCell<ListWidget>>,
     chat_output: Rc<RefCell<PlainTextEdit>>,
     pending_updates: Rc<RefCell<Vec<unsloth::ModelUpdate>>>,
+    update_scan: Rc<RefCell<Option<unsloth::UpdateScan>>>,
+    last_version: Rc<RefCell<String>>,
     safetensors_list: Rc<RefCell<ListWidget>>,
     safetensors_ids: Rc<RefCell<Vec<String>>>,
     // Layouts kept alive (rule 13)
@@ -185,6 +187,8 @@ impl GuiState {
             train_list: Rc::new(RefCell::new(ListWidget::new().build())),
             chat_output: Rc::new(RefCell::new(PlainTextEdit::new().build())),
             pending_updates: Rc::new(RefCell::new(Vec::new())),
+            update_scan: Rc::new(RefCell::new(None)),
+            last_version: Rc::new(RefCell::new(String::new())),
             safetensors_list: Rc::new(RefCell::new(ListWidget::new().build())),
             safetensors_ids: Rc::new(RefCell::new(Vec::new())),
             gestion_layout: VBoxLayout::new(),
@@ -215,6 +219,8 @@ impl GuiState {
             train_list: Rc::clone(&self.train_list),
             chat_output: Rc::clone(&self.chat_output),
             pending_updates: Rc::clone(&self.pending_updates),
+            update_scan: Rc::clone(&self.update_scan),
+            last_version: Rc::clone(&self.last_version),
             safetensors_list: Rc::clone(&self.safetensors_list),
             safetensors_ids: Rc::clone(&self.safetensors_ids),
         }
@@ -240,6 +246,8 @@ struct UiHandles {
     train_list: Rc<RefCell<ListWidget>>,
     chat_output: Rc<RefCell<PlainTextEdit>>,
     pending_updates: Rc<RefCell<Vec<unsloth::ModelUpdate>>>,
+    update_scan: Rc<RefCell<Option<unsloth::UpdateScan>>>,
+    last_version: Rc<RefCell<String>>,
     safetensors_list: Rc<RefCell<ListWidget>>,
     safetensors_ids: Rc<RefCell<Vec<String>>>,
 }
@@ -599,6 +607,36 @@ fn set_label_text(ptr: *mut qtrs::ffi::QLabel, text: &str) {
     }
 }
 
+/// Indicateur d'état de MAJ d'un modèle : 🟧 si une MAJ est disponible, 🟩 si à
+/// jour, vide si le modèle n'a pas été couvert par la vérification (pas un GGUF
+/// en cache). La correspondance tolère les variantes d'identifiant
+/// (`repo`, `repo:quant`, chemin local finissant par le nom du dépôt).
+fn update_mark(scan: &Option<unsloth::UpdateScan>, id: &str, display: &str) -> &'static str {
+    let scan = match scan {
+        Some(s) => s,
+        None => return "",
+    };
+    let idl = id.to_lowercase();
+    let dl = display.to_lowercase();
+    let matches = |repo: &str| {
+        let r = repo.to_lowercase();
+        let base = r.rsplit('/').next().unwrap_or(&r).to_string();
+        idl == r
+            || dl == r
+            || idl.contains(&r)
+            || dl.contains(&r)
+            || idl.contains(&base)
+            || dl.contains(&base)
+    };
+    if scan.updates.iter().any(|u| matches(&u.repo_id)) {
+        "🟧"
+    } else if scan.up_to_date.iter().any(|r| matches(r)) {
+        "🟩"
+    } else {
+        ""
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Build UI — TabWidget needs AsWidget children.
 /// Layouts don't implement AsWidget, so we wrap each in a container Widget + set_vlayout.
@@ -696,6 +734,9 @@ fn build_ui(state: &mut GuiState, tx: mpsc::SyncSender<WorkerMsg>, shared: Share
     state.gestion_layout.add(status_sa);
 
     state.gestion_layout.add(Label::new("Modèles disponibles :").build());
+    state.gestion_layout.add(Label::new(
+        "    🟩 à jour      🟧 mise à jour disponible (après « Vérifier les MAJ »)",
+    ).build());
     let models_sa = ScrollArea::new().set_widget_resizable(true).build();
     models_sa.set_widget(&*state.models_list.borrow());
     state.gestion_layout.add(models_sa);
@@ -1051,9 +1092,15 @@ fn main() {
 fn handle_ui_msg(h: &UiHandles, msg: UiMsg) {
     match msg {
         UiMsg::ServerVersion(v) => {
-            h.status_label
-                .borrow_mut()
-                .set_text(&format!("Connecté — Unsloth Studio v{v}"));
+            // Ne réécrit le statut que si la version change : sinon le timer (2 s)
+            // écraserait les messages transitoires (résultat de recherche de MAJ…).
+            let mut last = h.last_version.borrow_mut();
+            if *last != v {
+                *last = v.clone();
+                h.status_label
+                    .borrow_mut()
+                    .set_text(&format!("Connecté — Unsloth Studio v{v}"));
+            }
         }
         UiMsg::ModelsRefreshed(models) => {
             // Le timer recharge la liste toutes les 2 s ; sans ça, clear()
@@ -1067,12 +1114,20 @@ fn handle_ui_msg(h: &UiHandles, msg: UiMsg) {
                     None
                 }
             };
+            // Scan de MAJ mémorisé (None tant que la vérification n'a pas tourné).
+            let scan = h.update_scan.borrow().clone();
             {
                 let list = h.models_list.borrow_mut();
                 list.clear();
                 for m in &models {
                     let status = if m.loaded() { "✓ Chargé" } else { "○ Déchargé" };
-                    list.add_item(&format!("{} {}", m.display(), status));
+                    let mark = update_mark(&scan, &m.id, m.display());
+                    let prefix = if mark.is_empty() {
+                        "    ".to_string()
+                    } else {
+                        format!("{mark} ")
+                    };
+                    list.add_item(&format!("{prefix}{} {}", m.display(), status));
                 }
             }
             // Garde les identifiants dans l'ordre de la liste (pour Charger/Décharger).
@@ -1138,16 +1193,23 @@ fn handle_ui_msg(h: &UiHandles, msg: UiMsg) {
                 println!("Download: {} - {} ({})", d.repo_id, d.state, fmt_progress(d.progress));
             }
         }
-        UiMsg::ModelUpdatesFound(updates) => {
-            // Mémorise pour le bouton « Installer ».
-            *h.pending_updates.borrow_mut() = updates.clone();
-            if updates.is_empty() {
-                h.status_label
-                    .borrow_mut()
-                    .set_text("✓ Tous les modèles GGUF locaux sont à jour.");
+        UiMsg::ModelUpdatesFound(scan) => {
+            // Mémorise le scan complet (indicateurs 🟩/🟧 dans la liste) et la
+            // liste des MAJ pour le bouton « Installer ».
+            *h.pending_updates.borrow_mut() = scan.updates.clone();
+            *h.update_scan.borrow_mut() = Some(scan.clone());
+            if scan.updates.is_empty() {
+                h.status_label.borrow_mut().set_text(&format!(
+                    "✓ Tous les modèles GGUF locaux sont à jour ({} vérifié(s)).",
+                    scan.up_to_date.len()
+                ));
             } else {
-                let mut s = format!("{} mise(s) à jour disponible(s) :\n", updates.len());
-                for u in &updates {
+                let mut s = format!(
+                    "{} mise(s) à jour disponible(s) ({} à jour) :\n",
+                    scan.updates.len(),
+                    scan.up_to_date.len()
+                );
+                for u in &scan.updates {
                     s.push_str(&format!("• {}\n", u.describe()));
                 }
                 s.push_str("\nClique « ⬆ Installer les MAJ » pour re-télécharger.");

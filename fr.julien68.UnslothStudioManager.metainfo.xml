@@ -12,6 +12,7 @@
   <content_rating type="oars-1.1"/>
   <launchable type="desktop-id">unsloth-manager-qt.desktop</launchable>
   <releases>
+    <release version="0.1.7" date="2026-11-29">Update check results now persist (no longer overwritten by the periodic refresh); the available-models list shows a green square (up to date) or an orange square (update available) per model after running the update check.</release>
     <release version="0.1.6" date="2026-11-29">Fix: the model selection no longer deselects itself while the list auto-refreshes (selection preserved by model id across periodic refreshes).</release>
     <release version="0.1.5" date="2026-11-29">Moniteur redesign in grouped cards (hardware, active model, context &amp; KV cache, sampling) with a context-usage bar; shows context state (window, KV cache, engine) and sampling "tops" (temp/top_p/top_k/min_p) plus last-request token usage; buttons to check/install GGUF model updates and re-download safetensors snapshots.</release>
     <release version="0.1.4" date="2026-11-28">Load/unload buttons per selected model; Moniteur shows the active model's GPU vs CPU weight split and CPU-overflow (MoE experts in RAM / partial offload).</release>
