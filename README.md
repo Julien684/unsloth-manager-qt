@@ -12,17 +12,17 @@ Same architecture as [ollama-manager-qt](https://depoa.julien68.fr/Linuxon/ollam
 
 ## Install
 
-Prebuilt packages are attached to the [`v0.1.5` release](https://depoa.julien68.fr/Linuxon/unsloth-manager-qt/releases/tag/v0.1.5).
+Prebuilt packages are attached to the [`v0.1.6` release](https://depoa.julien68.fr/Linuxon/unsloth-manager-qt/releases/tag/v0.1.6).
 
 ```bash
 # Solus
-curl -L https://depoa.julien68.fr/Linuxon/unsloth-manager-qt/releases/download/v0.1.5/unsloth-manager-qt-0.1.5-6-x86_64.eopkg -o unsloth-manager-qt.eopkg && sudo eopkg install ./unsloth-manager-qt.eopkg
+curl -L https://depoa.julien68.fr/Linuxon/unsloth-manager-qt/releases/download/v0.1.6/unsloth-manager-qt-0.1.6-7-x86_64.eopkg -o unsloth-manager-qt.eopkg && sudo eopkg install ./unsloth-manager-qt.eopkg
 
 # Debian / Ubuntu
-curl -L https://depoa.julien68.fr/Linuxon/unsloth-manager-qt/releases/download/v0.1.5/unsloth-manager-qt_0.1.5-2_amd64.deb -o unsloth-manager-qt.deb && sudo dpkg -i unsloth-manager-qt.deb
+curl -L https://depoa.julien68.fr/Linuxon/unsloth-manager-qt/releases/download/v0.1.6/unsloth-manager-qt_0.1.6-3_amd64.deb -o unsloth-manager-qt.deb && sudo dpkg -i unsloth-manager-qt.deb
 
 # Standalone binary
-curl -L https://depoa.julien68.fr/Linuxon/unsloth-manager-qt/releases/download/v0.1.5/unsloth-manager-qt -o unsloth-manager-qt && chmod +x unsloth-manager-qt
+curl -L https://depoa.julien68.fr/Linuxon/unsloth-manager-qt/releases/download/v0.1.6/unsloth-manager-qt -o unsloth-manager-qt && chmod +x unsloth-manager-qt
 ```
 
 ## Config
