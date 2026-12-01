@@ -19,9 +19,9 @@ import zipfile
 ROOT = os.path.dirname(os.path.abspath(__file__))
 NAME = "unsloth-manager-qt"
 APPID = "fr.julien68.UnslothStudioManager"
-VERSION = "0.1.7"
-DEB_REV = "4"
-EOPKG_RELEASE = 8            # > previous published (7) so `eopkg up` upgrades
+VERSION = "0.1.8"
+DEB_REV = "5"
+EOPKG_RELEASE = 9            # > previous published (8) so `eopkg up` upgrades
 ARCH_DEB = "amd64"
 ARCH_EOPKG = "x86_64"
 MAINTAINER = "Julien <julien@depoa.julien68.fr>"
@@ -178,7 +178,7 @@ def build_eopkg(files):
             <Update release="{EOPKG_RELEASE}">
                 <Date>2026-11-28</Date>
                 <Version>{VERSION}</Version>
-                <Comment>Fix GUI: window renders (Qt event loop), live hardware label.</Comment>
+                <Comment>Fix: the model update check now detects available GGUF updates — the scan no longer suppresses the remote Hugging-Face comparison via prefer_local_cache.</Comment>
                 <Name>Julien</Name>
                 <Email>julien@depoa.julien68.fr</Email>
             </Update>
