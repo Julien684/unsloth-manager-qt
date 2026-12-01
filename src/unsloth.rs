@@ -757,12 +757,19 @@ pub fn redownload_safetensors(base: &str, repo_id: &str) -> Result<String, Unslo
 }
 
 /// Variantes GGUF d'un dépôt (GET /api/hub/gguf-variants?repo_id=…).
-/// `prefer_local_cache=true` demande au serveur d'annoter ce qui est déjà téléchargé.
-pub fn list_gguf_variants(base: &str, repo_id: &str) -> Result<Vec<GgufVariant>, UnslothError> {
-    let path = format!(
-        "api/hub/gguf-variants?repo_id={}&prefer_local_cache=true",
-        percent_encode(repo_id)
-    );
+/// `prefer_local_cache=true` demande au serveur d'annoter ce qui est déjà
+/// téléchargé (état du cache local) MAIS ne vérifie pas les nouvelles révisions
+/// sur Hugging Face → `update_available` reste à `false`. Pour un scan de MAJ,
+/// passer `prefer_local_cache=false` pour forcer la comparaison remote.
+pub fn list_gguf_variants(
+    base: &str,
+    repo_id: &str,
+    prefer_local_cache: bool,
+) -> Result<Vec<GgufVariant>, UnslothError> {
+    let mut path = format!("api/hub/gguf-variants?repo_id={}", percent_encode(repo_id));
+    if prefer_local_cache {
+        path.push_str("&prefer_local_cache=true");
+    }
     let r = get_json::<GgufVariantsResp>(base, &path)?;
     Ok(r.variants)
 }
@@ -787,12 +794,15 @@ pub fn scan_updates(base: &str) -> Result<UpdateScan, UnslothError> {
         if repo.repo_id.is_empty() {
             continue;
         }
-        let variants = match list_gguf_variants(base, &repo.repo_id) {
+        // Scan de MAJ : on NE demande PAS le cache local (`prefer_local_cache=false`).
+        // Ce flag empêcherait le serveur de comparer les révisions Hugging Face,
+        // laissant `update_available` à false et masquant toutes les MAJ.
+        let variants = match list_gguf_variants(base, &repo.repo_id, false) {
             Ok(v) => v,
             Err(_) => continue,
         };
         let mut had_update = false;
-        for v in variants.iter().filter(|v| v.downloaded && v.update_available) {
+        for v in variants.iter().filter(|v| v.update_available) {
             had_update = true;
             updates.push(ModelUpdate {
                 repo_id: repo.repo_id.clone(),
