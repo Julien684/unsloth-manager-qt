@@ -19,18 +19,18 @@ import zipfile
 ROOT = os.path.dirname(os.path.abspath(__file__))
 NAME = "unsloth-manager-qt"
 APPID = "fr.julien68.UnslothStudioManager"
-VERSION = "0.1.8"
-DEB_REV = "5"
-EOPKG_RELEASE = 9            # > previous published (8) so `eopkg up` upgrades
+VERSION = "0.1.9"
+DEB_REV = "6"
+EOPKG_RELEASE = 10           # > previous published (9) so `eopkg up` upgrades
 ARCH_DEB = "amd64"
 ARCH_EOPKG = "x86_64"
 MAINTAINER = "Julien <julien@depoa.julien68.fr>"
 HOMEPAGE = "https://depoa.julien68.fr/Linuxon/unsloth-manager-qt"
-SUMMARY = "Qt6 GUI for managing Unsloth Studio models and fine-tuning jobs"
+SUMMARY = "Qt6 GUI for managing Unsloth Studio models, VRAM/RAM, and model context"
 DESCRIPTION = (
     "Unsloth Studio Manager is a graphical tool to manage an Unsloth Studio "
     "server: list available models, monitor GPU/CPU/RAM usage, load and unload "
-    "models, launch fine-tuning runs, and chat via the OpenAI-compatible API."
+    "models, and check/install GGUF model updates."
 )
 
 BIN = os.path.join(ROOT, "target", "release", NAME)
@@ -176,9 +176,9 @@ def build_eopkg(files):
 
         <History>
             <Update release="{EOPKG_RELEASE}">
-                <Date>2026-11-28</Date>
+                <Date>2026-12-01</Date>
                 <Version>{VERSION}</Version>
-                <Comment>Fix: the model update check now detects available GGUF updates — the scan no longer suppresses the remote Hugging-Face comparison via prefer_local_cache.</Comment>
+                <Comment>Remove the Fine-tuning + Chat tab: the app now exposes only the Gestion and Moniteur tabs.</Comment>
                 <Name>Julien</Name>
                 <Email>julien@depoa.julien68.fr</Email>
             </Update>

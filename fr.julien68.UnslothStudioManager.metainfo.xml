@@ -2,9 +2,9 @@
 <component type="desktop-application">
   <id>fr.julien68.UnslothStudioManager</id>
   <name>Unsloth Studio Manager</name>
-  <summary>Qt6 GUI for managing Unsloth Studio models, VRAM, and fine-tuning jobs</summary>
+  <summary>Qt6 GUI for managing Unsloth Studio models, VRAM/RAM, and model context</summary>
   <description>
-    <p>Unsloth Studio Manager is a Qt6 graphical tool to manage an Unsloth Studio server: list available models, monitor GPU/CPU/RAM usage, load and unload models, launch fine-tuning runs, and chat via the OpenAI-compatible API.</p>
+    <p>Unsloth Studio Manager is a Qt6 graphical tool to manage an Unsloth Studio server: list available models, monitor GPU/CPU/RAM usage, load and unload models, and check/install GGUF model updates.</p>
     <p>Built with Rust 2021 + qtrs (Qt6 bindings) + ureq HTTP client.</p>
   </description>
   <url type="homepage">https://depoa.julien68.fr/Linuxon/unsloth-manager-qt</url>
@@ -12,6 +12,7 @@
   <content_rating type="oars-1.1"/>
   <launchable type="desktop-id">unsloth-manager-qt.desktop</launchable>
   <releases>
+    <release version="0.1.9" date="2026-12-01">Remove the Fine-tuning + Chat tab: the app now exposes only the Gestion (config, models, updates, safetensors) and Moniteur (hardware, active model, context/sampling) tabs.</release>
     <release version="0.1.8" date="2026-12-01">Fix: the model update check now detects available GGUF updates — the scan no longer suppresses the remote Hugging-Face comparison via prefer_local_cache, so updates are no longer all reported as up to date.</release>
     <release version="0.1.7" date="2026-11-29">Update check results now persist (no longer overwritten by the periodic refresh); the available-models list shows a green square (up to date) or an orange square (update available) per model after running the update check.</release>
     <release version="0.1.6" date="2026-11-29">Fix: the model selection no longer deselects itself while the list auto-refreshes (selection preserved by model id across periodic refreshes).</release>

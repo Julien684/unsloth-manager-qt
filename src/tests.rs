@@ -354,17 +354,7 @@ mod integration {
         }
     }
 
-    #[test]
-    fn list_training_runs_reachable() {
-        let result = unsloth::list_training_runs(VM_URL);
-        match result {
-            Ok(runs) => assert!(runs.is_empty() || !runs.is_empty()),
-            Err(unsloth::UnslothError::Server(code)) if code.contains("401") || code.contains("unauthenticated") => {
-                // Server reachable, needs auth
-            }
-            Err(e) => panic!("unexpected error: {:?}", e),
-        }
-    }
+
 
     #[test]
     fn list_downloads_reachable() {

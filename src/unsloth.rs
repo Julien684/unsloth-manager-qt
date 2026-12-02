@@ -115,36 +115,7 @@ pub struct HardwareInfo {
     pub ram_used_mib: Option<f64>,
 }
 
-/// A training run (GET /api/train/runs → runs[]).
-#[derive(Debug, Clone, Deserialize)]
-pub struct TrainRun {
-    #[serde(default)]
-    pub id: String,
-    #[serde(default)]
-    pub status: String,
-    #[serde(default, rename = "model_name")]
-    pub model: String,
-    #[serde(default, rename = "dataset_name")]
-    pub dataset: String,
-    #[serde(default)]
-    pub final_step: Option<f64>,
-    #[serde(default)]
-    pub total_steps: Option<f64>,
-    #[serde(default)]
-    pub started_at: Option<String>,
-    #[serde(default, rename = "ended_at")]
-    pub finished_at: Option<String>,
-}
 
-impl TrainRun {
-    /// Fraction 0.0..=1.0 (final_step / total_steps), 0 if unknown.
-    pub fn progress(&self) -> f64 {
-        match (self.final_step, self.total_steps) {
-            (Some(f), Some(t)) if t > 0.0 => (f / t).clamp(0.0, 1.0),
-            _ => 0.0,
-        }
-    }
-}
 
 /// A model download (GET /api/hub/active-downloads → downloads[]).
 #[derive(Debug, Clone, Deserialize)]
@@ -423,11 +394,7 @@ struct GgufVariantsResp {
     variants: Vec<GgufVariant>,
 }
 
-#[derive(Deserialize)]
-struct RunsResp {
-    #[serde(default)]
-    runs: Vec<TrainRun>,
-}
+
 
 #[derive(Deserialize, Default)]
 struct SystemRaw {
@@ -684,46 +651,9 @@ pub fn get_hardware(base: &str) -> Result<HardwareInfo, UnslothError> {
     Ok(hw)
 }
 
-/// Chat completion (POST /api/inference/chat/completions, OpenAI-compatible).
-pub fn chat_completion(
-    base: &str,
-    model: &str,
-    messages: &[serde_json::Value],
-) -> Result<serde_json::Value, UnslothError> {
-    let url = full_url(base, "api/inference/chat/completions");
-    let agent = make_client(base);
-    let body = serde_json::json!({ "model": model, "messages": messages, "stream": false });
-    let mut req = agent.post(&url);
-    if let Some(ref key) = get_auth_header() {
-        req = req.set("Authorization", &format!("Bearer {key}"));
-    }
-    req.send_json(ureq::json!(body))
-        .map_err(map_ureq_err)?
-        .into_json::<serde_json::Value>()
-        .map_err(map_io_err)
-}
 
-/// Start a fine-tuning run (POST /api/train/start).
-pub fn start_training(base: &str, params: &serde_json::Value) -> Result<String, UnslothError> {
-    post_raw(base, "api/train/start", params)
-}
 
-/// List training runs (GET /api/train/runs → runs[]).
-pub fn list_training_runs(base: &str) -> Result<Vec<TrainRun>, UnslothError> {
-    let r = get_json::<RunsResp>(base, "api/train/runs")?;
-    Ok(r.runs)
-}
 
-/// Stop a training run (POST /api/train/stop).
-pub fn stop_training(base: &str, run_id: &str) -> Result<String, UnslothError> {
-    let body = serde_json::json!({ "save": false, "expected_job_id": run_id });
-    post_raw(base, "api/train/stop", &body)
-}
-
-/// Get one training run's status (GET /api/train/runs/{run_id}).
-pub fn get_training_status(base: &str, run_id: &str) -> Result<serde_json::Value, UnslothError> {
-    get_json(base, &format!("api/train/runs/{}", percent_encode(run_id)))
-}
 
 /// Download a model from the Hub (POST /api/hub/download).
 pub fn download_model(base: &str, repo_id: &str) -> Result<String, UnslothError> {

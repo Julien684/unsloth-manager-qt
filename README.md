@@ -1,6 +1,6 @@
 # Unsloth Studio Manager
 
-Qt6 GUI for managing an Unsloth Studio server: list models, monitor VRAM/RAM, load/unload models, launch fine-tuning runs, chat via OpenAI-compatible API.
+Qt6 GUI for managing an Unsloth Studio server: list models, monitor VRAM/RAM, load/unload models, and check/install GGUF model updates.
 
 Same architecture as [ollama-manager-qt](https://depoa.julien68.fr/Linuxon/ollama-manager-qt) — Rust 2021 + qtrs (Qt6 bindings) + ureq HTTP client.
 
@@ -8,7 +8,6 @@ Same architecture as [ollama-manager-qt](https://depoa.julien68.fr/Linuxon/ollam
 
 - **Gestion** — server config, model list, loaded models, load/unload buttons, model update check/install (GGUF) and safetensors re-download
 - **Moniteur** — grouped cards: hardware, active-model GPU vs CPU split (CPU-overflow warning), context state & KV cache, context-usage bar, sampling "tops", last-request token usage
-- **Fine-tuning** — job management + OpenAI-compatible chat
 
 ## Install
 

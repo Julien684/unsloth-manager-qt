@@ -1,4 +1,4 @@
-//! Unsloth Studio Manager — Qt6 GUI for managing models, monitoring VRAM, and launching fine-tuning jobs.
+//! Unsloth Studio Manager — Qt6 GUI for managing models, monitoring VRAM/RAM, load/unload, and the active-model context & sampling.
 //!
 //! Same architecture as ollama-manager-qt: Rust 2021 + qtrs + ureq HTTP client.
 
@@ -7,7 +7,7 @@ use std::rc::Rc;
 use std::sync::{mpsc, Arc, Mutex};
 
 use qtrs::{
-    Application, Dialog, Label, LineEdit, ListWidget, PlainTextEdit, PushButton, TabWidget,
+    Application, Label, LineEdit, ListWidget, PushButton, TabWidget,
     MainWindow, VBoxLayout, HBoxLayout, Widget, ScrollArea, Timer, AsWidget, GroupBox, ProgressBar,
     Spacer, SpacerExt,
 };
@@ -51,7 +51,7 @@ fn read_line_edit(ptr: *mut qtrs::ffi::QLineEdit) -> String {
 fn load_config() -> AppConfig {
     let path = config_path();
     let ini = std::fs::read_to_string(&path).unwrap_or_default();
-    let mut server = "http://localhost:18054".to_string();
+    let mut server = "http://localhost:8000".to_string();
     let mut api_key = String::new();
     for line in ini.lines() {
         let line = line.trim();
@@ -100,10 +100,6 @@ enum UiMsg {
     UpdateReport { ok: usize, fail: usize, errors: Vec<String> },
     CachedModelsRefreshed(Vec<unsloth::CachedModelRepo>),
     RedownloadReport { repo_id: String, ok: bool, error: Option<String> },
-    TrainRunsRefreshed(Vec<unsloth::TrainRun>),
-    TrainStatus { run_id: String, status: serde_json::Value },
-    ChatResponse(String),
-    ChatError(String),
     InferenceStatus {
         status: unsloth::InferenceStatus,
         sampling: Option<unsloth::SamplingDefaults>,
@@ -121,17 +117,12 @@ enum WorkerMsg {
     LoadModel { model_path: String },
     UnloadModel { model_path: String },
     GetHardware,
-    StartTraining { params: serde_json::Value },
-    StopTraining { run_id: String },
-    ListTrainRuns,
-    GetTrainStatus { run_id: String },
     DownloadModel { repo_id: String },
     ListDownloads,
     CheckModelUpdates,
     InstallUpdates { updates: Vec<unsloth::ModelUpdate> },
     ListCachedModels,
     RedownloadSafetensors { repo_id: String },
-    Chat { model: String, messages: Vec<serde_json::Value> },
 }
 
 // ---------------------------------------------------------------------------
@@ -151,8 +142,6 @@ struct GuiState {
     usage_ptr: Rc<Cell<*mut qtrs::ffi::QLabel>>,
     context_bar_ptr: Rc<Cell<*mut qtrs::ffi::QProgressBar>>,
     model_ids: Rc<RefCell<Vec<String>>>,
-    train_list: Rc<RefCell<ListWidget>>,
-    chat_output: Rc<RefCell<PlainTextEdit>>,
     pending_updates: Rc<RefCell<Vec<unsloth::ModelUpdate>>>,
     update_scan: Rc<RefCell<Option<unsloth::UpdateScan>>>,
     last_version: Rc<RefCell<String>>,
@@ -161,7 +150,6 @@ struct GuiState {
     // Layouts kept alive (rule 13)
     gestion_layout: VBoxLayout,
     moniteur_layout: VBoxLayout,
-    finetune_layout: VBoxLayout,
     // Layouts internes des cartes (GroupBox) du Moniteur — gardés vivants.
     moniteur_group_layouts: Vec<VBoxLayout>,
     // Nested row layouts (server/API/chat) : un QLayout local serait détruit
@@ -184,8 +172,6 @@ impl GuiState {
             usage_ptr: Rc::new(Cell::new(std::ptr::null_mut())),
             context_bar_ptr: Rc::new(Cell::new(std::ptr::null_mut())),
             model_ids: Rc::new(RefCell::new(Vec::new())),
-            train_list: Rc::new(RefCell::new(ListWidget::new().build())),
-            chat_output: Rc::new(RefCell::new(PlainTextEdit::new().build())),
             pending_updates: Rc::new(RefCell::new(Vec::new())),
             update_scan: Rc::new(RefCell::new(None)),
             last_version: Rc::new(RefCell::new(String::new())),
@@ -193,7 +179,6 @@ impl GuiState {
             safetensors_ids: Rc::new(RefCell::new(Vec::new())),
             gestion_layout: VBoxLayout::new(),
             moniteur_layout: VBoxLayout::new(),
-            finetune_layout: VBoxLayout::new(),
             moniteur_group_layouts: Vec::new(),
             row_layouts: Vec::new(),
         }
@@ -216,8 +201,6 @@ impl GuiState {
             usage_ptr: Rc::clone(&self.usage_ptr),
             context_bar_ptr: Rc::clone(&self.context_bar_ptr),
             model_ids: Rc::clone(&self.model_ids),
-            train_list: Rc::clone(&self.train_list),
-            chat_output: Rc::clone(&self.chat_output),
             pending_updates: Rc::clone(&self.pending_updates),
             update_scan: Rc::clone(&self.update_scan),
             last_version: Rc::clone(&self.last_version),
@@ -243,8 +226,6 @@ struct UiHandles {
     usage_ptr: Rc<Cell<*mut qtrs::ffi::QLabel>>,
     context_bar_ptr: Rc<Cell<*mut qtrs::ffi::QProgressBar>>,
     model_ids: Rc<RefCell<Vec<String>>>,
-    train_list: Rc<RefCell<ListWidget>>,
-    chat_output: Rc<RefCell<PlainTextEdit>>,
     pending_updates: Rc<RefCell<Vec<unsloth::ModelUpdate>>>,
     update_scan: Rc<RefCell<Option<unsloth::UpdateScan>>>,
     last_version: Rc<RefCell<String>>,
@@ -289,11 +270,6 @@ fn worker_loop(shared: SharedConfig, rx: mpsc::Receiver<WorkerMsg>, tx: mpsc::Se
             WorkerMsg::UnloadModel { model_path } => unsloth::unload_model(&server, &model_path)
                 .map(|_| UiMsg::LoadProgress { model_path, progress: unsloth::LoadProgress { state: "unloaded".into(), progress: 1.0, message: None } }),
             WorkerMsg::GetHardware => unsloth::get_hardware(&server).map(UiMsg::HardwareRefreshed),
-            WorkerMsg::ListTrainRuns => unsloth::list_training_runs(&server).map(UiMsg::TrainRunsRefreshed),
-            WorkerMsg::StopTraining { run_id } => unsloth::stop_training(&server, &run_id)
-                .map(|_| UiMsg::TrainRunsRefreshed(Vec::new())),
-            WorkerMsg::GetTrainStatus { run_id } => unsloth::get_training_status(&server, &run_id)
-                .map(|v| UiMsg::TrainStatus { run_id, status: v }),
             WorkerMsg::DownloadModel { repo_id } => unsloth::download_model(&server, &repo_id)
                 .map(|_| UiMsg::DownloadsRefreshed(Vec::new())),
             WorkerMsg::ListDownloads => unsloth::get_active_downloads(&server).map(UiMsg::DownloadsRefreshed),
@@ -328,10 +304,6 @@ fn worker_loop(shared: SharedConfig, rx: mpsc::Receiver<WorkerMsg>, tx: mpsc::Se
                     },
                 })
             }
-            WorkerMsg::Chat { model, messages } => unsloth::chat_completion(&server, &model, &messages)
-                .map(|r| UiMsg::ChatResponse(serde_json::to_string(&r).unwrap_or_default())),
-            WorkerMsg::StartTraining { params } => unsloth::start_training(&server, &params)
-                .map(|_| UiMsg::TrainRunsRefreshed(Vec::new())),
         };
 
         match result {
@@ -716,13 +688,12 @@ fn build_ui(state: &mut GuiState, tx: mpsc::SyncSender<WorkerMsg>, shared: Share
             let _ = tx2.try_send(WorkerMsg::GetVersion);
             let _ = tx2.try_send(WorkerMsg::ListModels);
             let _ = tx2.try_send(WorkerMsg::GetHardware);
-            let _ = tx2.try_send(WorkerMsg::ListTrainRuns);
             let _ = tx2.try_send(WorkerMsg::ListCachedModels);
         }
     }).build();
 
     // Callbacks construits : on ajoute les lignes dans l'ordre visuel.
-    state.gestion_layout.add(Label::new("Serveur Unsloth Studio (ex : http://localhost:18054)").build());
+    state.gestion_layout.add(Label::new("Serveur Unsloth Studio (ex : http://localhost:8000)").build());
     state.gestion_layout.add(srv_row);
     state.gestion_layout.add(Label::new("Clé API (facultatif — laisser vide si non requise)").build());
     state.gestion_layout.add(api_row);
@@ -975,55 +946,10 @@ fn build_ui(state: &mut GuiState, tx: mpsc::SyncSender<WorkerMsg>, shared: Share
     );
     tabs.add_tab(Box::new(moniteur_widget), "Moniteur");
 
-    // === TAB 3: Fine-tuning + Chat ===
-    state.finetune_layout.add(Label::new("Jobs de fine-tuning :").build());
-    let train_sa = ScrollArea::new().set_widget_resizable(true).build();
-    train_sa.set_widget(&*state.train_list.borrow());
-    state.finetune_layout.add(train_sa);
-    state.finetune_layout.add(PushButton::new("+ Nouveau job").on_clicked({
-        move || {
-            show_train_dialog();
-        }
-    }).build());
-    state.finetune_layout.add(Label::new("Chat (OpenAI-compatible) :").build());
-
-    // Chat input row: container Widget + HBoxLayout (kept alive via row_layouts)
-    let chat_row_container = Widget::new().build();
-    let mut chat_input_layout = HBoxLayout::with_parent(&chat_row_container);
-    chat_input_layout.add(LineEdit::new("").build());
-    chat_input_layout.add(PushButton::new("Envoyer").on_clicked({
-        move || {}
-    }).build());
-    state.finetune_layout.add(chat_row_container);
-    state.row_layouts.push(chat_input_layout);
-
-    let chat_sa = ScrollArea::new().set_widget_resizable(true).build();
-    chat_sa.set_widget(&*state.chat_output.borrow());
-    state.finetune_layout.add(chat_sa);
-
-    let mut finetune_widget = Widget::new().build();
-    finetune_widget.set_vlayout(state.finetune_layout.layout_ptr() as *mut _);
-    tabs.add_tab(Box::new(finetune_widget), "Fine-tuning");
-
     tabs
 }
 
-fn show_train_dialog() {
-    let _dialog = Dialog::new()
-        .title("Nouveau job de fine-tuning")
-        .modal(true)
-        .size(450, 300)
-        .build(|layout| {
-            layout.add(Label::new("Modèle source :").build());
-            layout.add(LineEdit::new("").build());
-            layout.add(Label::new("Dataset :").build());
-            layout.add(LineEdit::new("").build());
-            layout.add(Label::new("Paramètres (JSON) :").build());
-            layout.add(LineEdit::new(r#"{"n_epochs": 3, "learning_rate": 1e-5}"#).read_only(true).build());
-            layout.add(PushButton::new("Démarrer").on_clicked(|| {}).build());
-        });
-    _dialog.show();
-}
+
 
 // ---------------------------------------------------------------------------
 // Main
@@ -1072,7 +998,6 @@ fn main() {
         let _ = tx_poll.try_send(WorkerMsg::GetInferenceStatus);
         let _ = tx_poll.try_send(WorkerMsg::GetHardware);
         let _ = tx_poll.try_send(WorkerMsg::ListDownloads);
-        let _ = tx_poll.try_send(WorkerMsg::ListTrainRuns);
     }).build();
 
     // Pump worker→UI messages into the widgets. Declared in `main` (not in a
@@ -1254,32 +1179,6 @@ fn handle_ui_msg(h: &UiHandles, msg: UiMsg) {
                 format!("✗ Échec du re-téléchargement de {repo_id} : {}", error.unwrap_or_default())
             };
             h.status_label.borrow_mut().set_text(&msg);
-        }
-        UiMsg::TrainRunsRefreshed(runs) => {
-            let list = h.train_list.borrow_mut();
-            list.clear();
-            for r in &runs {
-                list.add_item(&format!(
-                    "[{}] {} - Dataset: {} ({:.0}%)",
-                    r.status, r.id, r.model, r.progress() * 100.0
-                ));
-            }
-        }
-        UiMsg::TrainStatus { status, .. } => {
-            println!("Train status: {}", serde_json::to_string(&status).unwrap_or_default());
-        }
-        UiMsg::ChatResponse(response) => {
-            let data: serde_json::Value = serde_json::from_str(&response).unwrap_or_default();
-            if let Some(content) = data.get("choices")
-                .and_then(|v| v.get(0))
-                .and_then(|v| v.get("message"))
-                .and_then(|v| v.get("content"))
-                .and_then(|v| v.as_str()) {
-                println!("Chat response: {}", content.chars().take(200).collect::<String>());
-            }
-        }
-        UiMsg::ChatError(e) => {
-            eprintln!("Chat error: {}", e);
         }
         UiMsg::ConfigUpdated(cfg) => {
             let server = cfg.server.clone();
