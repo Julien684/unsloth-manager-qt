@@ -147,6 +147,10 @@ struct GuiState {
     last_version: Rc<RefCell<String>>,
     safetensors_list: Rc<RefCell<ListWidget>>,
     safetensors_ids: Rc<RefCell<Vec<String>>>,
+    // Liste complète des modèles (avant filtre) + champ de filtre.
+    all_models: Rc<RefCell<Vec<unsloth::ModelInfo>>>,
+    filter_ptr: Rc<Cell<*mut qtrs::ffi::QLineEdit>>,
+    last_filter: Rc<RefCell<String>>,
     // Layouts kept alive (rule 13)
     gestion_layout: VBoxLayout,
     moniteur_layout: VBoxLayout,
@@ -177,6 +181,9 @@ impl GuiState {
             last_version: Rc::new(RefCell::new(String::new())),
             safetensors_list: Rc::new(RefCell::new(ListWidget::new().build())),
             safetensors_ids: Rc::new(RefCell::new(Vec::new())),
+            all_models: Rc::new(RefCell::new(Vec::new())),
+            filter_ptr: Rc::new(Cell::new(std::ptr::null_mut())),
+            last_filter: Rc::new(RefCell::new(String::new())),
             gestion_layout: VBoxLayout::new(),
             moniteur_layout: VBoxLayout::new(),
             moniteur_group_layouts: Vec::new(),
@@ -206,6 +213,9 @@ impl GuiState {
             last_version: Rc::clone(&self.last_version),
             safetensors_list: Rc::clone(&self.safetensors_list),
             safetensors_ids: Rc::clone(&self.safetensors_ids),
+            all_models: Rc::clone(&self.all_models),
+            filter_ptr: Rc::clone(&self.filter_ptr),
+            last_filter: Rc::clone(&self.last_filter),
         }
     }
 }
@@ -231,6 +241,9 @@ struct UiHandles {
     last_version: Rc<RefCell<String>>,
     safetensors_list: Rc<RefCell<ListWidget>>,
     safetensors_ids: Rc<RefCell<Vec<String>>>,
+    all_models: Rc<RefCell<Vec<unsloth::ModelInfo>>>,
+    filter_ptr: Rc<Cell<*mut qtrs::ffi::QLineEdit>>,
+    last_filter: Rc<RefCell<String>>,
 }
 
 // ---------------------------------------------------------------------------
@@ -253,7 +266,18 @@ fn worker_loop(shared: SharedConfig, rx: mpsc::Receiver<WorkerMsg>, tx: mpsc::Se
 
         let result = match msg {
             WorkerMsg::GetVersion => unsloth::get_version(&server).map(UiMsg::ServerVersion),
-            WorkerMsg::ListModels => unsloth::list_models(&server).map(UiMsg::ModelsRefreshed),
+            WorkerMsg::ListModels => match unsloth::list_models(&server) {
+                Ok(mut models) => {
+                    // Croise les dates de dernière mise à jour avec les modèles
+                    // locaux (/api/models/local → updated_at). Best effort : un
+                    // serveur qui ne propose pas cet endpoint ne bloque pas la liste.
+                    if let Ok(locals) = unsloth::list_local_models(&server) {
+                        unsloth::merge_model_dates(&mut models, &locals);
+                    }
+                    Ok(UiMsg::ModelsRefreshed(models))
+                }
+                Err(e) => Err(e),
+            },
             WorkerMsg::GetInferenceStatus => match unsloth::get_inference_status(&server) {
                 Ok(st) => {
                     let model = st.model_identifier.clone().or_else(|| st.active_model.clone());
@@ -588,24 +612,73 @@ fn update_mark(scan: &Option<unsloth::UpdateScan>, id: &str, display: &str) -> &
         Some(s) => s,
         None => return "",
     };
-    let idl = id.to_lowercase();
-    let dl = display.to_lowercase();
-    let matches = |repo: &str| {
-        let r = repo.to_lowercase();
-        let base = r.rsplit('/').next().unwrap_or(&r).to_string();
-        idl == r
-            || dl == r
-            || idl.contains(&r)
-            || dl.contains(&r)
-            || idl.contains(&base)
-            || dl.contains(&base)
-    };
-    if scan.updates.iter().any(|u| matches(&u.repo_id)) {
+    if scan.updates.iter().any(|u| unsloth::repo_matches(id, display, &u.repo_id)) {
         "🟧"
-    } else if scan.up_to_date.iter().any(|r| matches(r)) {
+    } else if scan.up_to_date.iter().any(|r| unsloth::repo_matches(id, display, r)) {
         "🟩"
     } else {
         ""
+    }
+}
+
+/// (Re)construit la liste « Modèles disponibles » : applique le champ de
+/// filtre, les marqueurs de MAJ (🟩/🟧) et la date de dernière mise à jour,
+/// puis restaure la sélection par identifiant (le timer recharge toutes les
+/// 2 s ; sans ça, clear() désélectionnerait le modèle à chaque cycle).
+fn render_models(h: &UiHandles) {
+    let filter = read_line_edit(h.filter_ptr.get());
+    *h.last_filter.borrow_mut() = filter.clone();
+    let selected_id = {
+        let row = h.models_list.borrow().current_row();
+        if row >= 0 {
+            h.model_ids.borrow().get(row as usize).cloned()
+        } else {
+            None
+        }
+    };
+    // Scan de MAJ mémorisé (None tant que la vérification n'a pas tourné).
+    let scan = h.update_scan.borrow().clone();
+    let models = h.all_models.borrow().clone();
+    let visible: Vec<&unsloth::ModelInfo> = models
+        .iter()
+        .filter(|m| unsloth::model_matches(m, &filter))
+        .collect();
+    {
+        let list = h.models_list.borrow_mut();
+        list.clear();
+        for m in &visible {
+            let status = if m.loaded() { "✓ Chargé" } else { "○ Déchargé" };
+            let mark = update_mark(&scan, &m.id, m.display());
+            let prefix = if mark.is_empty() {
+                "    ".to_string()
+            } else {
+                format!("{mark} ")
+            };
+            // Date de dernière mise à jour (modèles locaux ou serveur), si connue.
+            let date = m
+                .updated_at
+                .or(m.last_modified)
+                .map(unsloth::fmt_unix_date)
+                .filter(|d| !d.is_empty())
+                .map(|d| format!(" · maj {d}"))
+                .unwrap_or_default();
+            list.add_item(&format!("{prefix}{} {}{date}", m.display(), status));
+        }
+    }
+    // Garde les identifiants dans l'ordre de la liste affichée (Charger/Décharger).
+    let new_ids: Vec<String> = visible.iter().map(|m| m.id.clone()).collect();
+    *h.model_ids.borrow_mut() = new_ids.clone();
+    // Restaure la sélection si le modèle est toujours présent.
+    if let Some(sel) = selected_id {
+        if let Some(pos) = new_ids.iter().position(|id| *id == sel) {
+            h.models_list.borrow().set_current_row(pos as i32);
+        }
+    }
+    // Alimente aussi la liste « Modèles chargés » (liste complète, non filtrée).
+    let loaded = h.loaded_list.borrow_mut();
+    loaded.clear();
+    for m in models.iter().filter(|m| m.loaded()) {
+        loaded.add_item(&format!("{} [{}]", m.display(), m.quant.as_deref().unwrap_or("?")));
     }
 }
 
@@ -708,6 +781,14 @@ fn build_ui(state: &mut GuiState, tx: mpsc::SyncSender<WorkerMsg>, shared: Share
     state.gestion_layout.add(Label::new(
         "    🟩 à jour      🟧 mise à jour disponible (après « Vérifier les MAJ »)",
     ).build());
+    // Champ de filtre des modèles (nom, id ou quantization) — filtrage en
+    // direct via la pompe UI (qtrs n'expose pas de signal « texte modifié »).
+    state.gestion_layout.add(Label::new("Filtrer (nom, id ou quantization) :").build());
+    let filter_edit = LineEdit::new("").build();
+    state
+        .filter_ptr
+        .set(AsWidget::widget_ptr(&filter_edit) as *mut qtrs::ffi::QLineEdit);
+    state.gestion_layout.add(filter_edit);
     let models_sa = ScrollArea::new().set_widget_resizable(true).build();
     models_sa.set_widget(&*state.models_list.borrow());
     state.gestion_layout.add(models_sa);
@@ -1005,6 +1086,12 @@ fn main() {
     // from inside the Qt event loop, never in a blocking loop before it.
     let handles = gui.handles();
     let _pump = Timer::new(100).on_timeout(move || {
+        // Filtre en direct : le texte du champ est relu à chaque pompe ; la
+        // liste n'est reconstruite que s'il a changé.
+        let f = read_line_edit(handles.filter_ptr.get());
+        if f != *handles.last_filter.borrow() {
+            render_models(&handles);
+        }
         while let Ok(msg) = rx_ui.try_recv() {
             handle_ui_msg(&handles, msg);
         }
@@ -1028,48 +1115,9 @@ fn handle_ui_msg(h: &UiHandles, msg: UiMsg) {
             }
         }
         UiMsg::ModelsRefreshed(models) => {
-            // Le timer recharge la liste toutes les 2 s ; sans ça, clear()
-            // réinitialise la sélection et le modèle se « désélectionne » seul.
-            // On mémorise la sélection par identifiant puis on la restaure.
-            let selected_id = {
-                let row = h.models_list.borrow().current_row();
-                if row >= 0 {
-                    h.model_ids.borrow().get(row as usize).cloned()
-                } else {
-                    None
-                }
-            };
-            // Scan de MAJ mémorisé (None tant que la vérification n'a pas tourné).
-            let scan = h.update_scan.borrow().clone();
-            {
-                let list = h.models_list.borrow_mut();
-                list.clear();
-                for m in &models {
-                    let status = if m.loaded() { "✓ Chargé" } else { "○ Déchargé" };
-                    let mark = update_mark(&scan, &m.id, m.display());
-                    let prefix = if mark.is_empty() {
-                        "    ".to_string()
-                    } else {
-                        format!("{mark} ")
-                    };
-                    list.add_item(&format!("{prefix}{} {}", m.display(), status));
-                }
-            }
-            // Garde les identifiants dans l'ordre de la liste (pour Charger/Décharger).
-            let new_ids: Vec<String> = models.iter().map(|m| m.id.clone()).collect();
-            *h.model_ids.borrow_mut() = new_ids.clone();
-            // Restaure la sélection si le modèle est toujours présent.
-            if let Some(sel) = selected_id {
-                if let Some(pos) = new_ids.iter().position(|id| *id == sel) {
-                    h.models_list.borrow().set_current_row(pos as i32);
-                }
-            }
-            // Alimente aussi la liste « Modèles chargés ».
-            let loaded = h.loaded_list.borrow_mut();
-            loaded.clear();
-            for m in models.iter().filter(|m| m.loaded()) {
-                loaded.add_item(&format!("{} [{}]", m.display(), m.quant.as_deref().unwrap_or("?")));
-            }
+            // Mémorise la liste complète (avant filtre) puis reconstruit l'affichage.
+            *h.all_models.borrow_mut() = models;
+            render_models(h);
         }
         UiMsg::LoadedModelsRefreshed(models) => {
             let list = h.loaded_list.borrow_mut();
@@ -1140,6 +1188,9 @@ fn handle_ui_msg(h: &UiHandles, msg: UiMsg) {
                 s.push_str("\nClique « ⬆ Installer les MAJ » pour re-télécharger.");
                 h.status_label.borrow_mut().set_text(&s);
             }
+            // Applique immédiatement les marqueurs 🟩/🟧 dans la liste
+            // (sans attendre le prochain rafraîchissement de 2 s).
+            render_models(h);
         }
         UiMsg::UpdateCheckError(e) => {
             h.status_label
@@ -1162,7 +1213,13 @@ fn handle_ui_msg(h: &UiHandles, msg: UiMsg) {
                 list.clear();
                 for m in &models {
                     let tag = if m.partial { " ⏳ incomplet" } else { "" };
-                    list.add_item(&format!("{}{}", m.display(), tag));
+                    let date = m
+                        .last_modified
+                        .map(unsloth::fmt_unix_date)
+                        .filter(|d| !d.is_empty())
+                        .map(|d| format!(" · maj {d}"))
+                        .unwrap_or_default();
+                    list.add_item(&format!("{}{}{}", m.display(), tag, date));
                 }
             }
             *h.safetensors_ids.borrow_mut() =

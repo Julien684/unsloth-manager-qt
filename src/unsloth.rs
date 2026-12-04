@@ -55,6 +55,15 @@ pub struct ModelInfo {
     pub status: Option<StatusValue>,
     #[serde(default)]
     pub owned_by: Option<String>,
+    /// HF repo id (endpoint /api/models/local) — sert à croiser les dates.
+    #[serde(default)]
+    pub model_id: Option<String>,
+    /// Timestamp Unix de la dernière mise à jour observée (modèles locaux).
+    #[serde(default)]
+    pub updated_at: Option<f64>,
+    /// Date de dernière modification du cache (dépôts GGUF / safetensors).
+    #[serde(default)]
+    pub last_modified: Option<f64>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -190,6 +199,9 @@ pub struct CachedModelRepo {
     pub partial: bool,
     #[serde(default)]
     pub single_file: bool,
+    /// Date de dernière modification du cache (timestamp Unix, secondes).
+    #[serde(default)]
+    pub last_modified: Option<f64>,
 }
 
 impl CachedModelRepo {
@@ -804,4 +816,93 @@ pub fn fmt_bytes(mib: f64) -> String {
 
 pub fn fmt_progress(p: f64) -> String {
     format!("{:.0}%", p * 100.0)
+}
+
+// ---------------------------------------------------------------------------
+// Filtre et dates — fonctions pures (testables sans GUI)
+// ---------------------------------------------------------------------------
+
+/// Correspondance tolérante entre un identifiant de modèle (variante `repo`,
+/// `repo:quant`, chemin local finissant par le nom du dépôt) et un dépôt HF.
+/// Insensible à la casse ; servie aux marqueurs de MAJ et au croisement des
+/// dates de mise à jour.
+pub fn repo_matches(id: &str, display: &str, repo: &str) -> bool {
+    let idl = id.to_lowercase();
+    let dl = display.to_lowercase();
+    let r = repo.to_lowercase();
+    let base = r.rsplit('/').next().unwrap_or(&r).to_string();
+    idl == r
+        || dl == r
+        || idl.contains(&r)
+        || dl.contains(&r)
+        || idl.contains(&base)
+        || dl.contains(&base)
+}
+
+/// Le modèle passe-t-il le filtre ? Sous-chaîne insensible à la casse sur le
+/// nom affiché, l'identifiant et la quantization. Filtre vide/blanc : tout
+/// passe.
+pub fn model_matches(m: &ModelInfo, filter: &str) -> bool {
+    let f = filter.trim().to_lowercase();
+    if f.is_empty() {
+        return true;
+    }
+    m.display().to_lowercase().contains(&f)
+        || m.id.to_lowercase().contains(&f)
+        || m.quant.as_deref().unwrap_or("").to_lowercase().contains(&f)
+}
+
+/// Complète la date de dernière mise à jour des modèles d'inférence avec
+/// celle des modèles locaux (`/api/models/local` → `updated_at`), en croisant
+/// par dépôt HF (`model_id`) ou par identifiant. Une date déjà présente n'est
+/// jamais écrasée ; sans correspondance, la date reste `None`.
+pub fn merge_model_dates(models: &mut [ModelInfo], locals: &[ModelInfo]) {
+    for m in models.iter_mut() {
+        if m.updated_at.is_some() {
+            continue;
+        }
+        m.updated_at = locals.iter().find_map(|l| {
+            let repo = l.model_id.as_deref().unwrap_or("");
+            let hit = (!repo.is_empty() && repo_matches(&m.id, m.display(), repo))
+                || repo_matches(&m.id, m.display(), &l.id);
+            if hit {
+                l.updated_at
+            } else {
+                None
+            }
+        });
+    }
+}
+
+/// Jour civil (année, mois 1-12, jour 1-31) pour `z` jours depuis 1970-01-01.
+/// Algorithme de Howard Hinnant — pur (UTC), testable sans fuseau horaire.
+pub fn civil_from_days(z: i64) -> (i64, u32, u32) {
+    let z = z + 719468;
+    let era = if z >= 0 { z } else { z - 146096 } / 146097;
+    let doe = (z - era * 146097) as u64; // [0, 146096]
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365; // [0, 399]
+    let y = yoe as i64 + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100); // [0, 365]
+    let mp = (5 * doy + 2) / 153; // [0, 11]
+    let d = (doy - (153 * mp + 2) / 5 + 1) as u32; // [1, 31]
+    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32; // [1, 12]
+    (if m <= 2 { y + 1 } else { y }, m, d)
+}
+
+/// Formate un timestamp Unix (secondes) en date française JJ/MM/AAAA dans le
+/// fuseau local de la machine. Chaîne vide si le timestamp est invalide
+/// (négatif, NaN, infini) ; repli UTC si la conversion locale échoue.
+pub fn fmt_unix_date(ts: f64) -> String {
+    if !ts.is_finite() || ts < 0.0 {
+        return String::new();
+    }
+    let secs = ts as i64;
+    let t: libc::time_t = secs as libc::time_t;
+    let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+    let ok = unsafe { libc::localtime_r(&t, &mut tm) };
+    if !ok.is_null() {
+        return format!("{:02}/{:02}/{:04}", tm.tm_mday, tm.tm_mon + 1, tm.tm_year + 1900);
+    }
+    let (y, m, d) = civil_from_days(secs.div_euclid(86400));
+    format!("{d:02}/{m:02}/{y:04}")
 }

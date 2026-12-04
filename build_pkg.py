@@ -19,9 +19,9 @@ import zipfile
 ROOT = os.path.dirname(os.path.abspath(__file__))
 NAME = "unsloth-manager-qt"
 APPID = "fr.julien68.UnslothStudioManager"
-VERSION = "0.1.9"
-DEB_REV = "6"
-EOPKG_RELEASE = 10           # > previous published (9) so `eopkg up` upgrades
+VERSION = "0.1.10"
+DEB_REV = "7"
+EOPKG_RELEASE = 11          # > previous published (10) so `eopkg up` upgrades
 ARCH_DEB = "amd64"
 ARCH_EOPKG = "x86_64"
 MAINTAINER = "Julien <julien@depoa.julien68.fr>"
@@ -94,8 +94,8 @@ def build_deb(files):
     with open(os.path.join(debian, "changelog"), "w") as f:
         f.write(
             f"{NAME} ({VERSION}-{DEB_REV}) unstable; urgency=medium\n\n"
-            f"  * {VERSION}: fix GUI rendering; package from release build.\n\n"
-            f" -- {MAINTAINER}  Sun, 28 Nov 2026 22:00:00 +0100\n"
+            f"  * {VERSION}: model filter field + last-updated dates in the model lists.\n\n"
+            f" -- {MAINTAINER}  Sat, 05 Dec 2026 00:30:00 +0100\n"
         )
     out_deb = os.path.join(DIST, f"{NAME}_{VERSION}-{DEB_REV}_{ARCH_DEB}.deb")
     subprocess.run(
@@ -176,8 +176,15 @@ def build_eopkg(files):
 
         <History>
             <Update release="{EOPKG_RELEASE}">
-                <Date>2026-12-01</Date>
+                <Date>2026-12-05</Date>
                 <Version>{VERSION}</Version>
+                <Comment>Model filter field (name, id or quantization, live filtering) and last-updated dates in the available-models and safetensors cache lists.</Comment>
+                <Name>Julien</Name>
+                <Email>julien@depoa.julien68.fr</Email>
+            </Update>
+            <Update release="10">
+                <Date>2026-12-01</Date>
+                <Version>0.1.9</Version>
                 <Comment>Remove the Fine-tuning + Chat tab: the app now exposes only the Gestion and Moniteur tabs.</Comment>
                 <Name>Julien</Name>
                 <Email>julien@depoa.julien68.fr</Email>

@@ -6,22 +6,22 @@ Same architecture as [ollama-manager-qt](https://depoa.julien68.fr/Linuxon/ollam
 
 ## Features
 
-- **Gestion** — server config, model list, loaded models, load/unload buttons, model update check/install (GGUF) and safetensors re-download
+- **Gestion** — server config, model list with a live filter field (name, id or quantization) and last-updated dates, loaded models, load/unload buttons, model update check/install (GGUF) and safetensors re-download
 - **Moniteur** — grouped cards: hardware, active-model GPU vs CPU split (CPU-overflow warning), context state & KV cache, context-usage bar, sampling "tops", last-request token usage
 
 ## Install
 
-Prebuilt packages are attached to the [`v0.1.8` release](https://depoa.julien68.fr/Linuxon/unsloth-manager-qt/releases/tag/v0.1.8).
+Prebuilt packages are attached to the [`v0.1.10` release](https://depoa.julien68.fr/Linuxon/unsloth-manager-qt/releases/tag/v0.1.10).
 
 ```bash
 # Solus
-curl -L https://depoa.julien68.fr/Linuxon/unsloth-manager-qt/releases/download/v0.1.8/unsloth-manager-qt-0.1.8-9-x86_64.eopkg -o unsloth-manager-qt.eopkg && sudo eopkg install ./unsloth-manager-qt.eopkg
+curl -L https://depoa.julien68.fr/Linuxon/unsloth-manager-qt/releases/download/v0.1.10/unsloth-manager-qt-0.1.10-11-x86_64.eopkg -o unsloth-manager-qt.eopkg && sudo eopkg install ./unsloth-manager-qt.eopkg
 
 # Debian / Ubuntu
-curl -L https://depoa.julien68.fr/Linuxon/unsloth-manager-qt/releases/download/v0.1.8/unsloth-manager-qt_0.1.8-5_amd64.deb -o unsloth-manager-qt.deb && sudo dpkg -i unsloth-manager-qt.deb
+curl -L https://depoa.julien68.fr/Linuxon/unsloth-manager-qt/releases/download/v0.1.10/unsloth-manager-qt_0.1.10-7_amd64.deb -o unsloth-manager-qt.deb && sudo dpkg -i unsloth-manager-qt.deb
 
 # Standalone binary
-curl -L https://depoa.julien68.fr/Linuxon/unsloth-manager-qt/releases/download/v0.1.8/unsloth-manager-qt -o unsloth-manager-qt && chmod +x unsloth-manager-qt
+curl -L https://depoa.julien68.fr/Linuxon/unsloth-manager-qt/releases/download/v0.1.10/unsloth-manager-qt -o unsloth-manager-qt && chmod +x unsloth-manager-qt
 ```
 
 ## Config

@@ -2,7 +2,10 @@
 //! Run: cd /home/julien/workspace/unsloth-manager-qt && cargo test
 //! Integration tests (against VM) run with --features integration or the `integration_test` feature flag.
 
-use unsloth_manager_qt::unsloth::{self, percent_encode, fmt_bytes, fmt_progress};
+use unsloth_manager_qt::unsloth::{
+    self, percent_encode, fmt_bytes, fmt_progress, civil_from_days, fmt_unix_date,
+    model_matches, repo_matches, merge_model_dates,
+};
 
 // ---------------------------------------------------------------------------
 // percent_encode — RFC 3986 query parameter encoding
@@ -291,6 +294,140 @@ fn unsloth_error_protocol_display() {
 fn unsloth_error_unreachable_display() {
     let e = unsloth::UnslothError::Unreachable("connection refused".into());
     assert!(format!("{}", e).contains("serveur injoignable"));
+}
+
+// ---------------------------------------------------------------------------
+// Filtre des modèles — model_matches / repo_matches / merge_model_dates
+// ---------------------------------------------------------------------------
+
+fn test_model(id: &str, display: Option<&str>, quant: Option<&str>) -> unsloth::ModelInfo {
+    unsloth::ModelInfo {
+        id: id.into(),
+        display_name: display.map(Into::into),
+        quant: quant.map(Into::into),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn model_matches_empty_filter_passes_all() {
+    let m = test_model("unsloth/Qwen3-4B-GGUF:Q4_K_M", Some("Qwen3 4B"), Some("Q4_K_M"));
+    assert!(model_matches(&m, ""));
+    assert!(model_matches(&m, "   "));
+}
+
+#[test]
+fn model_matches_case_insensitive_substring() {
+    let m = test_model("unsloth/Qwen3-4B-GGUF:Q4_K_M", Some("Qwen3 4B"), Some("Q4_K_M"));
+    assert!(model_matches(&m, "qwen")); // nom affiché
+    assert!(model_matches(&m, "QWEN3"));
+    assert!(model_matches(&m, "gguf")); // id
+    assert!(model_matches(&m, "q4_k_m")); // quantization
+    assert!(!model_matches(&m, "llama"));
+    assert!(!model_matches(&m, "zzz"));
+}
+
+#[test]
+fn repo_matches_tolerant_variants() {
+    // Variante avec quant, chemin local, nom de dépôt seul.
+    assert!(repo_matches("unsloth/Qwen3-4B-GGUF:Q4_K_M", "Qwen3", "unsloth/Qwen3-4B-GGUF"));
+    assert!(repo_matches("/cache/Qwen3-4B-GGUF/model.gguf", "", "unsloth/Qwen3-4B-GGUF"));
+    assert!(repo_matches("unsloth/Qwen3-4B-GGUF", "Qwen3", "Qwen3-4B-GGUF"));
+    assert!(!repo_matches("unsloth/Llama-3-8B", "Llama", "unsloth/Qwen3-4B-GGUF"));
+}
+
+#[test]
+fn merge_model_dates_fills_from_locals() {
+    let mut models = vec![test_model("unsloth/Qwen3-4B-GGUF:Q4_K_M", None, None)];
+    let locals = vec![unsloth::ModelInfo {
+        id: "unsloth/Qwen3-4B-GGUF".into(),
+        model_id: Some("unsloth/Qwen3-4B-GGUF".into()),
+        updated_at: Some(1705320000.0),
+        ..Default::default()
+    }];
+    merge_model_dates(&mut models, &locals);
+    assert_eq!(models[0].updated_at, Some(1705320000.0));
+}
+
+#[test]
+fn merge_model_dates_keeps_existing_and_no_match() {
+    let locals = vec![unsloth::ModelInfo {
+        id: "unsloth/Qwen3-4B-GGUF".into(),
+        model_id: Some("unsloth/Qwen3-4B-GGUF".into()),
+        updated_at: Some(1705320000.0),
+        ..Default::default()
+    }];
+    // Date déjà présente → conservée.
+    let mut models = vec![unsloth::ModelInfo {
+        id: "unsloth/Qwen3-4B-GGUF".into(),
+        updated_at: Some(1.0),
+        ..Default::default()
+    }];
+    merge_model_dates(&mut models, &locals);
+    assert_eq!(models[0].updated_at, Some(1.0));
+    // Aucun modèle local correspondant → pas de date.
+    let mut models2 = vec![test_model("other/model", None, None)];
+    merge_model_dates(&mut models2, &locals);
+    assert!(models2[0].updated_at.is_none());
+}
+
+// ---------------------------------------------------------------------------
+// Dates — civil_from_days (UTC pur) + fmt_unix_date (JJ/MM/AAAA local)
+// ---------------------------------------------------------------------------
+
+#[test]
+fn civil_from_days_known_dates() {
+    // Jours depuis 1970-01-01 (UTC) — valeurs vérifiées contre Python.
+    assert_eq!(civil_from_days(0), (1970, 1, 1));
+    assert_eq!(civil_from_days(19675), (2023, 11, 14)); // 1700000000 s
+    assert_eq!(civil_from_days(19737), (2024, 1, 15)); // 1705320000 s
+    assert_eq!(civil_from_days(19783), (2024, 3, 1)); // 1709251200 s
+    assert_eq!(civil_from_days(20056), (2024, 11, 29)); // 1732838400 s
+    assert_eq!(civil_from_days(20426), (2025, 12, 4)); // 1764806400 s
+    assert_eq!(civil_from_days(28935), (2049, 3, 22)); // 2500000000 s
+}
+
+#[test]
+fn fmt_unix_date_french_format() {
+    // Midi UTC : même date calendaire dans tous les fuseaux réalistes
+    // (UTC-11 … UTC+12), donc assertion stable indépendamment du TZ de la machine.
+    assert_eq!(fmt_unix_date(1705320000.0), "15/01/2024"); // 2024-01-15 12:00 UTC
+    assert_eq!(fmt_unix_date(1699963200.0), "14/11/2023"); // 2023-11-14 12:00 UTC
+    // Minuit UTC : la date peut varier selon le fuseau → format seulement.
+    let s = fmt_unix_date(1764806400.0);
+    assert_eq!(s.len(), 10);
+    assert_eq!(s.matches('/').count(), 2);
+}
+
+#[test]
+fn fmt_unix_date_invalid_is_empty() {
+    assert_eq!(fmt_unix_date(-1.0), "");
+    assert_eq!(fmt_unix_date(f64::NAN), "");
+    assert_eq!(fmt_unix_date(f64::INFINITY), "");
+}
+
+#[test]
+fn model_info_parses_update_dates() {
+    let json = r#"{"id":"org/m","model_id":"org/m","updated_at":1705320000.0,"last_modified":1700000000.0}"#;
+    let m: unsloth::ModelInfo = serde_json::from_str(json).unwrap();
+    assert_eq!(m.model_id.as_deref(), Some("org/m"));
+    assert_eq!(m.updated_at, Some(1705320000.0));
+    assert_eq!(m.last_modified, Some(1700000000.0));
+}
+
+#[test]
+fn model_info_dates_default_when_absent() {
+    let m: unsloth::ModelInfo = serde_json::from_str(r#"{"id":"org/m"}"#).unwrap();
+    assert!(m.model_id.is_none());
+    assert!(m.updated_at.is_none());
+    assert!(m.last_modified.is_none());
+}
+
+#[test]
+fn cached_model_repo_parses_last_modified() {
+    let json = r#"{"repo_id":"org/model","last_modified":1705320000.0}"#;
+    let m: unsloth::CachedModelRepo = serde_json::from_str(json).unwrap();
+    assert_eq!(m.last_modified, Some(1705320000.0));
 }
 
 // ---------------------------------------------------------------------------
