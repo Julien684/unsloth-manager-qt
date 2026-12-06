@@ -4,7 +4,7 @@ Interface Qt6 pour gérer un serveur Unsloth Studio : liste des modèles,
 moniteur VRAM/RAM, chargement/déchargement des modèles et vérification /
 installation des mises à jour de modèles GGUF.
 
-Même architecture que [ollama-manager-qt](https://depoa.julien68.fr/Linuxon/ollama-manager-qt) —
+Même architecture que [ollama-manager-qt](https://github.com/Julien684/ollama-manager-qt) —
 Rust 2021 + qtrs (bindings Qt6) + client HTTP ureq.
 
 ## Fonctionnalités
@@ -23,7 +23,7 @@ Rust 2021 + qtrs (bindings Qt6) + client HTTP ureq.
 ### Via le dépôt eopkg (Solus)
 
 ```bash
-sudo eopkg add-repo linuxon https://depoa.julien68.fr/Linuxon/eopkg-repo/raw/branch/main/eopkg-index.xml
+sudo eopkg add-repo linuxon https://raw.githubusercontent.com/Julien684/eopkg-repo/main/eopkg-index.xml
 sudo eopkg update-repo
 sudo eopkg install unsloth-manager-qt
 ```
@@ -31,20 +31,20 @@ sudo eopkg install unsloth-manager-qt
 ### Paquets précompilés
 
 Les paquets sont attachés à la
-[release `v0.1.11`](https://depoa.julien68.fr/Linuxon/unsloth-manager-qt/releases/tag/v0.1.11).
+[release `v0.1.11`](https://github.com/Julien684/unsloth-manager-qt/releases/tag/v0.1.11).
 
 ```bash
 # Solus
-curl -L https://depoa.julien68.fr/Linuxon/unsloth-manager-qt/releases/download/v0.1.11/unsloth-manager-qt-0.1.11-12-x86_64.eopkg -o unsloth-manager-qt.eopkg && sudo eopkg install ./unsloth-manager-qt.eopkg
+curl -L https://github.com/Julien684/unsloth-manager-qt/releases/download/v0.1.11/unsloth-manager-qt-0.1.11-12-x86_64.eopkg -o unsloth-manager-qt.eopkg && sudo eopkg install ./unsloth-manager-qt.eopkg
 
 # Debian / Ubuntu
-curl -L https://depoa.julien68.fr/Linuxon/unsloth-manager-qt/releases/download/v0.1.11/unsloth-manager-qt_0.1.11-7_amd64.deb -o unsloth-manager-qt.deb && sudo dpkg -i unsloth-manager-qt.deb
+curl -L https://github.com/Julien684/unsloth-manager-qt/releases/download/v0.1.11/unsloth-manager-qt_0.1.11-7_amd64.deb -o unsloth-manager-qt.deb && sudo dpkg -i unsloth-manager-qt.deb
 
 # Fedora / RHEL / openSUSE
-curl -L https://depoa.julien68.fr/Linuxon/unsloth-manager-qt/releases/download/v0.1.11/unsloth-manager-qt-0.1.11-1.x86_64.rpm -o unsloth-manager-qt.rpm && sudo dnf install ./unsloth-manager-qt.rpm   # zypper install --allow-unsigned-rpm ./unsloth-manager-qt.rpm
+curl -L https://github.com/Julien684/unsloth-manager-qt/releases/download/v0.1.11/unsloth-manager-qt-0.1.11-1.x86_64.rpm -o unsloth-manager-qt.rpm && sudo dnf install ./unsloth-manager-qt.rpm   # zypper install --allow-unsigned-rpm ./unsloth-manager-qt.rpm
 
 # Binaire autonome
-curl -L https://depoa.julien68.fr/Linuxon/unsloth-manager-qt/releases/download/v0.1.11/unsloth-manager-qt -o unsloth-manager-qt && chmod +x unsloth-manager-qt
+curl -L https://github.com/Julien684/unsloth-manager-qt/releases/download/v0.1.11/unsloth-manager-qt -o unsloth-manager-qt && chmod +x unsloth-manager-qt
 ```
 
 Le RPM nécessite la base Qt6 (`qt6-qtbase-gui` sur Fedora/RHEL,
@@ -76,7 +76,7 @@ GPLv3 — voir `LICENSE` pour le texte complet.
 Qt6 GUI for managing an Unsloth Studio server: list models, monitor VRAM/RAM,
 load/unload models, and check/install GGUF model updates.
 
-Same architecture as [ollama-manager-qt](https://depoa.julien68.fr/Linuxon/ollama-manager-qt) —
+Same architecture as [ollama-manager-qt](https://github.com/Julien684/ollama-manager-qt) —
 Rust 2021 + qtrs (Qt6 bindings) + ureq HTTP client.
 
 ## Features
@@ -93,7 +93,7 @@ Rust 2021 + qtrs (Qt6 bindings) + ureq HTTP client.
 ### Via the eopkg repository (Solus)
 
 ```bash
-sudo eopkg add-repo linuxon https://depoa.julien68.fr/Linuxon/eopkg-repo/raw/branch/main/eopkg-index.xml
+sudo eopkg add-repo linuxon https://raw.githubusercontent.com/Julien684/eopkg-repo/main/eopkg-index.xml
 sudo eopkg update-repo
 sudo eopkg install unsloth-manager-qt
 ```
@@ -101,20 +101,20 @@ sudo eopkg install unsloth-manager-qt
 ### Prebuilt packages
 
 Prebuilt packages are attached to the
-[`v0.1.11` release](https://depoa.julien68.fr/Linuxon/unsloth-manager-qt/releases/tag/v0.1.11).
+[`v0.1.11` release](https://github.com/Julien684/unsloth-manager-qt/releases/tag/v0.1.11).
 
 ```bash
 # Solus
-curl -L https://depoa.julien68.fr/Linuxon/unsloth-manager-qt/releases/download/v0.1.11/unsloth-manager-qt-0.1.11-12-x86_64.eopkg -o unsloth-manager-qt.eopkg && sudo eopkg install ./unsloth-manager-qt.eopkg
+curl -L https://github.com/Julien684/unsloth-manager-qt/releases/download/v0.1.11/unsloth-manager-qt-0.1.11-12-x86_64.eopkg -o unsloth-manager-qt.eopkg && sudo eopkg install ./unsloth-manager-qt.eopkg
 
 # Debian / Ubuntu
-curl -L https://depoa.julien68.fr/Linuxon/unsloth-manager-qt/releases/download/v0.1.11/unsloth-manager-qt_0.1.11-7_amd64.deb -o unsloth-manager-qt.deb && sudo dpkg -i unsloth-manager-qt.deb
+curl -L https://github.com/Julien684/unsloth-manager-qt/releases/download/v0.1.11/unsloth-manager-qt_0.1.11-7_amd64.deb -o unsloth-manager-qt.deb && sudo dpkg -i unsloth-manager-qt.deb
 
 # Fedora / RHEL / openSUSE
-curl -L https://depoa.julien68.fr/Linuxon/unsloth-manager-qt/releases/download/v0.1.11/unsloth-manager-qt-0.1.11-1.x86_64.rpm -o unsloth-manager-qt.rpm && sudo dnf install ./unsloth-manager-qt.rpm   # zypper install --allow-unsigned-rpm ./unsloth-manager-qt.rpm
+curl -L https://github.com/Julien684/unsloth-manager-qt/releases/download/v0.1.11/unsloth-manager-qt-0.1.11-1.x86_64.rpm -o unsloth-manager-qt.rpm && sudo dnf install ./unsloth-manager-qt.rpm   # zypper install --allow-unsigned-rpm ./unsloth-manager-qt.rpm
 
 # Standalone binary
-curl -L https://depoa.julien68.fr/Linuxon/unsloth-manager-qt/releases/download/v0.1.11/unsloth-manager-qt -o unsloth-manager-qt && chmod +x unsloth-manager-qt
+curl -L https://github.com/Julien684/unsloth-manager-qt/releases/download/v0.1.11/unsloth-manager-qt -o unsloth-manager-qt && chmod +x unsloth-manager-qt
 ```
 
 The RPM requires Qt6 base (`qt6-qtbase-gui` on Fedora/RHEL, `libQt6Widgets6`
