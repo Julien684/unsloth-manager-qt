@@ -11,18 +11,23 @@ Same architecture as [ollama-manager-qt](https://depoa.julien68.fr/Linuxon/ollam
 
 ## Install
 
-Prebuilt packages are attached to the [`v0.1.10` release](https://depoa.julien68.fr/Linuxon/unsloth-manager-qt/releases/tag/v0.1.10).
+Prebuilt packages are attached to the [`v0.1.11` release](https://depoa.julien68.fr/Linuxon/unsloth-manager-qt/releases/tag/v0.1.11).
 
 ```bash
 # Solus
-curl -L https://depoa.julien68.fr/Linuxon/unsloth-manager-qt/releases/download/v0.1.10/unsloth-manager-qt-0.1.10-11-x86_64.eopkg -o unsloth-manager-qt.eopkg && sudo eopkg install ./unsloth-manager-qt.eopkg
+curl -L https://depoa.julien68.fr/Linuxon/unsloth-manager-qt/releases/download/v0.1.11/unsloth-manager-qt-0.1.11-12-x86_64.eopkg -o unsloth-manager-qt.eopkg && sudo eopkg install ./unsloth-manager-qt.eopkg
 
 # Debian / Ubuntu
-curl -L https://depoa.julien68.fr/Linuxon/unsloth-manager-qt/releases/download/v0.1.10/unsloth-manager-qt_0.1.10-7_amd64.deb -o unsloth-manager-qt.deb && sudo dpkg -i unsloth-manager-qt.deb
+curl -L https://depoa.julien68.fr/Linuxon/unsloth-manager-qt/releases/download/v0.1.11/unsloth-manager-qt_0.1.11-7_amd64.deb -o unsloth-manager-qt.deb && sudo dpkg -i unsloth-manager-qt.deb
+
+# Fedora / RHEL / openSUSE
+curl -L https://depoa.julien68.fr/Linuxon/unsloth-manager-qt/releases/download/v0.1.11/unsloth-manager-qt-0.1.11-1.x86_64.rpm -o unsloth-manager-qt.rpm && sudo dnf install ./unsloth-manager-qt.rpm   # zypper install --allow-unsigned-rpm ./unsloth-manager-qt.rpm
 
 # Standalone binary
-curl -L https://depoa.julien68.fr/Linuxon/unsloth-manager-qt/releases/download/v0.1.10/unsloth-manager-qt -o unsloth-manager-qt && chmod +x unsloth-manager-qt
+curl -L https://depoa.julien68.fr/Linuxon/unsloth-manager-qt/releases/download/v0.1.11/unsloth-manager-qt -o unsloth-manager-qt && chmod +x unsloth-manager-qt
 ```
+
+The RPM requires Qt6 base (`qt6-qtbase-gui` on Fedora/RHEL, `libQt6Widgets6` on openSUSE) and is unsigned — `dnf` asks for confirmation, `zypper` needs `--allow-unsigned-rpm`.
 
 ## Config
 

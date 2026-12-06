@@ -3,6 +3,7 @@ Cargo.lock
 dist/
 *.eopkg
 *.deb
+*.rpm
 unsloth-manager-qt
 unsloth-manager-qt-*
 .vscode/

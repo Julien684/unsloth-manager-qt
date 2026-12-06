@@ -12,6 +12,7 @@
   <content_rating type="oars-1.1"/>
   <launchable type="desktop-id">unsloth-manager-qt.desktop</launchable>
   <releases>
+    <release version="0.1.11" date="2026-12-06">New RPM package for Fedora/RHEL and openSUSE, published alongside the .deb and .eopkg.</release>
     <release version="0.1.10" date="2026-12-05">New model filter field (name, id or quantization, live filtering) and last-updated dates (« · maj JJ/MM/AAAA ») in the available-models list and the safetensors cache list.</release>
     <release version="0.1.9" date="2026-12-01">Remove the Fine-tuning + Chat tab: the app now exposes only the Gestion (config, models, updates, safetensors) and Moniteur (hardware, active model, context/sampling) tabs.</release>
     <release version="0.1.8" date="2026-12-01">Fix: the model update check now detects available GGUF updates — the scan no longer suppresses the remote Hugging-Face comparison via prefer_local_cache, so updates are no longer all reported as up to date.</release>
